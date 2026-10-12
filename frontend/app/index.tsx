@@ -772,7 +772,14 @@ export default function HomeScreen() {
     // Default to center of US
     const usLat = 39.8283;
     const usLon = -98.5795;
-    
+
+    // Android-only: CARTO's anonymous basemap tiles have been showing an
+    // "API KEY REQUIRED" watermark on Android. Use Esri's no-key light basemap
+    // for Android only; iOS/web keep the original CARTO URL unchanged.
+    const baseTileUrl = Platform.OS === 'android'
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+
     return `
       <!DOCTYPE html>
       <html>
@@ -919,7 +926,7 @@ export default function HomeScreen() {
           }).setView([${usLat}, ${usLon}], 4);
           
           // Light base map
-          L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+          L.tileLayer('${baseTileUrl}', {
             maxZoom: 19
           }).addTo(map);
           

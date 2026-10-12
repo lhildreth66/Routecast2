@@ -171,7 +171,14 @@ const getManeuverIcon = (maneuver: string): string => {
 const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
   const usLat = Math.max(25, Math.min(48, centerLat));
   const usLon = Math.max(-124, Math.min(-68, centerLon));
-  
+
+  // Android-only: CARTO's anonymous basemap tiles have been showing an
+  // "API KEY REQUIRED" watermark on Android. Use Esri's no-key light basemap
+  // for Android only; iOS/web keep the original CARTO URL unchanged.
+  const baseTileUrl = Platform.OS === 'android'
+    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+    : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+
   return `
     <!DOCTYPE html>
     <html>
@@ -328,7 +335,7 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
         }).setView([${usLat}, ${usLon}], 5);
         
         // Light base map
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+        L.tileLayer('${baseTileUrl}', {
           maxZoom: 19
         }).addTo(map);
         
