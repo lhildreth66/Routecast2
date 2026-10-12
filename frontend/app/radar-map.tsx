@@ -97,6 +97,17 @@ export default function RadarMapScreen() {
     const alertsJSON = JSON.stringify(alerts);
     const userLoc = userLocation ? JSON.stringify(userLocation) : 'null';
 
+    // Android-only: CARTO's anonymous basemap tiles have been showing an
+    // "API KEY REQUIRED" watermark on Android. Use Esri's no-key dark basemap
+    // for Android only; iOS/web keep the original CARTO URL unchanged.
+    const baseTileUrl = Platform.OS === 'android'
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+    const baseTileAttribution = Platform.OS === 'android'
+      ? '&copy; Esri &mdash; Source: Esri, HERE, Garmin'
+      : '&copy; OpenStreetMap, &copy; CARTO';
+    const baseTileSubdomains = Platform.OS === 'android' ? '' : 'abcd';
+
     return `
 <!DOCTYPE html>
 <html>
@@ -248,9 +259,9 @@ export default function RadarMapScreen() {
       console.log('Map initialized');
       
       // Add dark base layer
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap, &copy; CARTO',
-        subdomains: 'abcd',
+      L.tileLayer('${baseTileUrl}', {
+        attribution: '${baseTileAttribution}',
+        subdomains: '${baseTileSubdomains}',
         maxZoom: 20
       }).addTo(map);
       
