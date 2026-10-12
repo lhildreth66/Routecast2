@@ -2,12 +2,12 @@
 
 buildscript {
     ext {
-        buildToolsVersion = findProperty('android.buildToolsVersion') ?: '35.0.0'
+        buildToolsVersion = findProperty('android.buildToolsVersion') ?: '36.0.0'
         minSdkVersion = Integer.parseInt(findProperty('android.minSdkVersion') ?: '24')
-        compileSdkVersion = Integer.parseInt(findProperty('android.compileSdkVersion') ?: '35')
-        targetSdkVersion = Integer.parseInt(findProperty('android.targetSdkVersion') ?: '35')
-        // Align Kotlin with OpenIAP's published artifacts; 2.1.x is required for kotlin.coroutines.jvm.internal.SpillingKt
-        kotlinVersion = findProperty('android.kotlinVersion') ?: '2.1.10'
+        compileSdkVersion = Integer.parseInt(findProperty('android.compileSdkVersion') ?: '36')
+        targetSdkVersion = Integer.parseInt(findProperty('android.targetSdkVersion') ?: '36')
+        // RN 0.81 / Expo SDK 54 bundles Kotlin 2.1.20; still satisfies OpenIAP's kotlin.coroutines.jvm.internal.SpillingKt requirement (>= 2.1.x)
+        kotlinVersion = findProperty('android.kotlinVersion') ?: '2.1.20'
 
         ndkVersion = "27.2.12479018"
     }
