@@ -787,6 +787,13 @@ export default function HomeScreen() {
       ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
       : '';
 
+    // Android-only: RainViewer's radar backend has no real tile data past
+    // native zoom 7 (map zoom 8, given zoomOffset -1) — requesting further
+    // returns a "Zoom Level Not Supported" placeholder. maxNativeZoom tells
+    // Leaflet to stop fetching past that point and upscale the last valid,
+    // correctly-georeferenced tile instead (no shift in storm location).
+    const radarMaxNativeZoom = Platform.OS === 'android' ? 8 : undefined;
+
     return `
       <!DOCTYPE html>
       <html>
@@ -966,7 +973,7 @@ export default function HomeScreen() {
                 var latest = frames[frames.length - 1];
                 radarLayer = L.tileLayer(
                   'https://tilecache.rainviewer.com' + latest.path + '/512/{z}/{x}/{y}/2/1_1.png',
-                  { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1 }
+                  { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: ${radarMaxNativeZoom === undefined ? 'undefined' : radarMaxNativeZoom} }
                 );
                 if (showRadar) radarLayer.addTo(map);
               }
