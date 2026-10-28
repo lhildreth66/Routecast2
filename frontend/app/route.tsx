@@ -179,6 +179,13 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
     : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
 
+  // Android-only: the Esri Base layer alone has very faint state borders and
+  // no city/highway labels. Esri's companion "Reference" layer is designed to
+  // sit above thematic content (our radar) and adds boundaries + labels back in.
+  const referenceTileUrl = Platform.OS === 'android'
+    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+    : '';
+
   return `
     <!DOCTYPE html>
     <html>
@@ -338,6 +345,14 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
         L.tileLayer('${baseTileUrl}', {
           maxZoom: 19
         }).addTo(map);
+        ${referenceTileUrl ? `
+        // Android-only: non-interactive labels/boundaries layer, kept above
+        // the radar precipitation overlay (zIndex 50) via a higher zIndex.
+        L.tileLayer('${referenceTileUrl}', {
+          maxZoom: 19,
+          zIndex: 650,
+          attribution: 'Esri, HERE, Garmin, (c) OpenStreetMap contributors, and the GIS user community'
+        }).addTo(map);` : ''}
         
         // IEM WMS Layer - using correct layer names and version
         var alertsLayer = L.tileLayer.wms('https://mesonet.agron.iastate.edu/cgi-bin/wms/us/wwa.cgi', {
