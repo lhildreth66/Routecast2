@@ -12,6 +12,19 @@ export interface RouteGeometryOption {
   duration_minutes: number;
 }
 
+export interface HazardExposure {
+  alert_id: string;
+  event: string;
+  severity: string;
+  exposure_miles: number;
+  exposure_minutes: number;
+  exposure_method: 'polygon_intersection' | 'zone_only_uncertain';
+  entry_mile: number | null;
+  temporally_relevant: boolean;
+  shared_with_all_routes: boolean;
+  weight: number;
+}
+
 export interface RouteWeatherRisk {
   route_index: number;
   distance_miles: number;
@@ -28,6 +41,7 @@ export interface RouteWeatherRisk {
   eta_adjusted: boolean;
   forecast_horizon_limited: boolean;
   summary: string;
+  hazard_exposures?: HazardExposure[];
 }
 
 export interface WeatherRerouteAssessment {
@@ -37,6 +51,7 @@ export interface WeatherRerouteAssessment {
   reroute_recommended: boolean;
   message: string;
   uncertain: boolean;
+  comparison_outcome?: string; // 'lower_risk_found' | 'no_lower_risk_found' | 'insufficient_evidence'
 }
 
 export type RouteBadge =
@@ -234,6 +249,110 @@ export function buildGoogleMapsDirectionsUrl(origin: string, destination: string
     params.set('waypoints', waypoints.join('|'));
   }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+export interface ComparisonOutcomeVisual {
+  icon: string;
+  color: string;
+  label: string;
+  accessibilityLabel: string;
+}
+
+/** Visual treatment for each of the three possible comparison_outcome values. Falls back to the
+ * neutral "no_lower_risk_found" treatment for an unknown/missing outcome (e.g. an older cached
+ * response) — never guesses a more alarming or more reassuring state than we actually know. */
+const COMPARISON_OUTCOME_VISUALS: Record<string, ComparisonOutcomeVisual> = {
+  lower_risk_found: {
+    icon: 'shield-checkmark',
+    color: '#22c55e',
+    label: 'Lower-exposure route found',
+    accessibilityLabel: 'A route with lower calculated weather exposure was found.',
+  },
+  no_lower_risk_found: {
+    icon: 'information-circle',
+    color: '#a1a1aa',
+    label: 'No lower-exposure route found',
+    accessibilityLabel: 'No route with lower calculated weather exposure was found.',
+  },
+  insufficient_evidence: {
+    icon: 'help-circle',
+    color: '#eab308',
+    label: 'Comparison uncertain',
+    accessibilityLabel: 'There is not enough weather data to reliably compare these routes.',
+  },
+};
+
+export function getComparisonOutcomeVisual(outcome: string | null | undefined): ComparisonOutcomeVisual {
+  return COMPARISON_OUTCOME_VISUALS[outcome || ''] || COMPARISON_OUTCOME_VISUALS.no_lower_risk_found;
+}
+
+/** Every hazard this route is still exposed to that was actually factored into (or at least
+ * considered for) the comparison — both precisely-measured polygon hazards and zone-only ones
+ * whose exact extent couldn't be calculated. Deduplicated by alert id, excludes hazards whose
+ * timing means they won't actually be active when the route reaches them. */
+export function getAllRelevantAdvisories(risk: RouteWeatherRisk | null | undefined): HazardExposure[] {
+  if (!risk?.hazard_exposures?.length) return [];
+  const seen = new Set<string>();
+  const result: HazardExposure[] = [];
+  for (const h of risk.hazard_exposures) {
+    if (!h.temporally_relevant) continue;
+    if (seen.has(h.alert_id)) continue;
+    seen.add(h.alert_id);
+    result.push(h);
+  }
+  return result;
+}
+
+/** Just the advisories whose exact route exposure couldn't be calculated (no NWS polygon
+ * available, e.g. a county-wide Flood Watch) — these must never be silently dropped just
+ * because they can't contribute a precise number to the score. */
+export function getZoneOnlyAdvisories(risk: RouteWeatherRisk | null | undefined): HazardExposure[] {
+  return getAllRelevantAdvisories(risk).filter((h) => h.exposure_method === 'zone_only_uncertain');
+}
+
+/** One-line compact summary for a card's advisory count — names the single advisory directly
+ * when there's only one (more useful than a bare "1 active advisory"), otherwise just the count,
+ * with the full list available via the "View details" expansion. */
+export function formatAdvisorySummary(advisories: HazardExposure[]): string {
+  if (advisories.length === 0) return '';
+  if (advisories.length === 1) return `1 active advisory: ${advisories[0].event}`;
+  return `${advisories.length} active advisories`;
+}
+
+/** One line per advisory for the expanded "View details" list. */
+export function formatAdvisoryDetailLine(advisory: HazardExposure): string {
+  if (advisory.exposure_method === 'zone_only_uncertain') {
+    return `${advisory.event} (area-wide — exact impact not precisely mapped)`;
+  }
+  if (advisory.exposure_miles > 0) {
+    return `${advisory.event} (~${Math.round(advisory.exposure_miles)} mi along this route)`;
+  }
+  return advisory.event;
+}
+
+/** Never invent a reason the backend didn't give us — only fall back to a generic message when
+ * uncertainty_reason itself is missing, which should not normally happen when uncertain=true. */
+export function getUncertaintyDisplayText(risk: RouteWeatherRisk | null | undefined): string {
+  return risk?.uncertainty_reason || 'Weather data incomplete for this route.';
+}
+
+/** A single, screen-reader-friendly sentence summarizing one route option card — used as the
+ * card's accessibilityLabel so the same information conveyed visually (pill number, distance,
+ * duration, risk level, badge) is available non-visually in one pass. */
+export function buildCardAccessibilityLabel(option: RouteOption): string {
+  const parts: string[] = [option.label];
+  parts.push(`${Math.round(option.distanceMiles)} miles, about ${Math.round(option.durationMinutes)} minutes`);
+  if (option.risk) {
+    parts.push(`calculated weather-exposure risk level: ${option.risk.risk_level}`);
+  }
+  if (option.badge.kind === 'lower_risk') {
+    parts.push(`lower weather exposure than the current route, ${option.badge.pointsBetter} points better`);
+  } else if (option.badge.kind === 'restricted') {
+    parts.push('restricted: bridge or height restriction, not suitable for this vehicle');
+  } else if (option.badge.kind === 'uncertain') {
+    parts.push(`weather data uncertain for this route: ${getUncertaintyDisplayText(option.risk)}`);
+  }
+  return parts.join('. ');
 }
 
 export { decodePolyline };

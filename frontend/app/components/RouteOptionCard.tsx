@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -6,6 +6,11 @@ import {
   formatAddedDistance,
   formatAddedDuration,
   getRiskLevelColor,
+  getAllRelevantAdvisories,
+  formatAdvisorySummary,
+  formatAdvisoryDetailLine,
+  getUncertaintyDisplayText,
+  buildCardAccessibilityLabel,
 } from '../utils/routeComparison';
 
 interface RouteOptionCardProps {
@@ -24,12 +29,17 @@ function formatDuration(minutes: number): string {
 
 export default function RouteOptionCard({ option, color, isSelected, onPress }: RouteOptionCardProps) {
   const { badge, risk } = option;
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const advisories = getAllRelevantAdvisories(risk);
 
   return (
     <TouchableOpacity
       style={[styles.card, isSelected && styles.cardSelected, { borderLeftColor: color }]}
       onPress={onPress}
       activeOpacity={0.8}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: isSelected }}
+      accessibilityLabel={buildCardAccessibilityLabel(option)}
     >
       <View style={styles.row}>
         <View style={[styles.pill, { backgroundColor: color }]}>
@@ -62,7 +72,7 @@ export default function RouteOptionCard({ option, color, isSelected, onPress }: 
       {badge.kind === 'lower_risk' && (
         <View style={styles.badgeRow}>
           <Ionicons name="shield-checkmark" size={14} color="#22c55e" />
-          <Text style={styles.badgeLowerRisk}>Lower weather risk (+{badge.pointsBetter} pts)</Text>
+          <Text style={styles.badgeLowerRisk}>Less weather exposure (+{badge.pointsBetter} pts)</Text>
         </View>
       )}
       {badge.kind === 'restricted' && (
@@ -74,7 +84,32 @@ export default function RouteOptionCard({ option, color, isSelected, onPress }: 
       {badge.kind === 'uncertain' && (
         <View style={styles.badgeRow}>
           <Ionicons name="help-circle" size={14} color="#a1a1aa" />
-          <Text style={styles.badgeUncertain}>Weather data incomplete for this route</Text>
+          <Text style={styles.badgeUncertain}>{getUncertaintyDisplayText(risk)}</Text>
+        </View>
+      )}
+
+      {advisories.length > 0 && (
+        <View style={styles.advisoriesBlock}>
+          <TouchableOpacity
+            style={styles.advisoriesSummaryRow}
+            onPress={() => setDetailsExpanded((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: detailsExpanded }}
+            accessibilityLabel={`${formatAdvisorySummary(advisories)}. ${detailsExpanded ? 'Hide' : 'Show'} details.`}
+          >
+            <Ionicons name="warning-outline" size={14} color="#eab308" />
+            <Text style={styles.advisoriesSummaryText}>{formatAdvisorySummary(advisories)}</Text>
+            <Text style={styles.advisoriesToggleText}>{detailsExpanded ? 'Hide details' : 'View details'}</Text>
+          </TouchableOpacity>
+          {detailsExpanded && (
+            <View style={styles.advisoriesDetailList}>
+              {advisories.map((advisory) => (
+                <Text key={advisory.alert_id} style={styles.advisoriesDetailLine}>
+                  • {formatAdvisoryDetailLine(advisory)}
+                </Text>
+              ))}
+            </View>
+          )}
         </View>
       )}
     </TouchableOpacity>
@@ -152,5 +187,35 @@ const styles = StyleSheet.create({
     color: '#a1a1aa',
     fontSize: 12,
     fontStyle: 'italic',
+  },
+  advisoriesBlock: {
+    marginTop: 8,
+  },
+  advisoriesSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  advisoriesSummaryText: {
+    color: '#eab308',
+    fontSize: 12,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  advisoriesToggleText: {
+    color: '#60a5fa',
+    fontSize: 12,
+    fontWeight: '600',
+    marginLeft: 'auto',
+  },
+  advisoriesDetailList: {
+    marginTop: 6,
+    paddingLeft: 20,
+  },
+  advisoriesDetailLine: {
+    color: '#d4d4d8',
+    fontSize: 12,
+    marginTop: 3,
+    flexShrink: 1,
   },
 });

@@ -25,6 +25,7 @@ import { resolveRoutePointCondition } from './utils/routeCondition';
 import {
   buildRouteOptions,
   getComparisonStatusMessage,
+  getComparisonOutcomeVisual,
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
   decodePolyline,
@@ -465,6 +466,10 @@ export default function RouteScreen() {
     () => getComparisonStatusMessage(routeData?.weather_reroute),
     [routeData?.weather_reroute]
   );
+  const comparisonOutcomeVisual = useMemo(
+    () => getComparisonOutcomeVisual(routeData?.weather_reroute?.comparison_outcome),
+    [routeData?.weather_reroute?.comparison_outcome]
+  );
 
 
   useEffect(() => {
@@ -750,12 +755,23 @@ export default function RouteScreen() {
               <ScrollView style={styles.compareCardsScroll}>
                 <View style={styles.compareStatusBanner}>
                   <Ionicons
-                    name={routeData.weather_reroute ? 'information-circle' : 'help-circle-outline'}
+                    name={routeData.weather_reroute ? (comparisonOutcomeVisual.icon as any) : 'help-circle-outline'}
                     size={16}
-                    color="#a1a1aa"
+                    color={routeData.weather_reroute ? comparisonOutcomeVisual.color : '#a1a1aa'}
                   />
-                  <Text style={styles.compareStatusText}>{comparisonStatusMessage}</Text>
+                  <Text
+                    style={styles.compareStatusText}
+                    accessibilityLabel={routeData.weather_reroute ? comparisonOutcomeVisual.accessibilityLabel : undefined}
+                  >
+                    {comparisonStatusMessage}
+                  </Text>
                 </View>
+
+                {routeData.weather_reroute && (
+                  <Text style={styles.compareDisclaimerText}>
+                    This is a calculated weather-exposure score, not an overall road-safety guarantee.
+                  </Text>
+                )}
 
                 {routeOptions.map((option, i) => (
                   <RouteOptionCard
@@ -1943,6 +1959,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     flexShrink: 1,
+  },
+  compareDisclaimerText: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    fontStyle: 'italic',
+    marginHorizontal: 16,
+    marginBottom: 8,
   },
   compareCaveatBox: {
     flexDirection: 'row',

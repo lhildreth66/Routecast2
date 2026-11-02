@@ -9,9 +9,18 @@ import {
   buildGoogleMapsDirectionsUrl,
   MAX_SHAPING_WAYPOINTS,
   ROUTE_COLORS,
+  getComparisonOutcomeVisual,
+  getAllRelevantAdvisories,
+  getZoneOnlyAdvisories,
+  formatAdvisorySummary,
+  formatAdvisoryDetailLine,
+  getUncertaintyDisplayText,
+  buildCardAccessibilityLabel,
   RouteWeatherResponseLike,
   WeatherRerouteAssessment,
   RouteWeatherRisk,
+  HazardExposure,
+  RouteOption,
 } from '../app/utils/routeComparison';
 
 function makeRisk(overrides: Partial<RouteWeatherRisk> = {}): RouteWeatherRisk {
@@ -328,3 +337,220 @@ describe('buildGoogleMapsDirectionsUrl', () => {
     expect(url).toContain('waypoints=123+Main+St%2C+Springfield%7C1.5%2C2.5');
   });
 });
+
+function makeHazard(overrides: Partial<HazardExposure> = {}): HazardExposure {
+  return {
+    alert_id: 'a1',
+    event: 'Flood Watch',
+    severity: 'Severe',
+    exposure_miles: 0,
+    exposure_minutes: 0,
+    exposure_method: 'zone_only_uncertain',
+    entry_mile: null,
+    temporally_relevant: true,
+    shared_with_all_routes: false,
+    weight: 1.5,
+    ...overrides,
+  };
+}
+
+function makeOption(overrides: Partial<RouteOption> = {}): RouteOption {
+  return {
+    index: 1,
+    label: 'Route 2',
+    routeGeometry: 'geom',
+    distanceMiles: 110,
+    durationMinutes: 128,
+    addedDistanceMiles: 8,
+    addedDurationMinutes: 15,
+    risk: null,
+    badge: { kind: 'none' },
+    ...overrides,
+  };
+}
+
+describe('getComparisonOutcomeVisual', () => {
+  it('returns a green shield-checkmark for lower_risk_found', () => {
+    const visual = getComparisonOutcomeVisual('lower_risk_found');
+    expect(visual.icon).toBe('shield-checkmark');
+    expect(visual.color).toBe('#22c55e');
+    expect(visual.accessibilityLabel.length).toBeGreaterThan(0);
+  });
+
+  it('returns a neutral information icon for no_lower_risk_found', () => {
+    const visual = getComparisonOutcomeVisual('no_lower_risk_found');
+    expect(visual.icon).toBe('information-circle');
+    expect(visual.color).toBe('#a1a1aa');
+  });
+
+  it('returns a distinct amber help icon for insufficient_evidence', () => {
+    const visual = getComparisonOutcomeVisual('insufficient_evidence');
+    expect(visual.icon).toBe('help-circle');
+    expect(visual.color).toBe('#eab308');
+    expect(visual.color).not.toBe(getComparisonOutcomeVisual('no_lower_risk_found').color);
+  });
+
+  it('falls back to the neutral treatment for an unknown or missing outcome', () => {
+    expect(getComparisonOutcomeVisual(undefined)).toEqual(getComparisonOutcomeVisual('no_lower_risk_found'));
+    expect(getComparisonOutcomeVisual(null)).toEqual(getComparisonOutcomeVisual('no_lower_risk_found'));
+    expect(getComparisonOutcomeVisual('some_future_outcome')).toEqual(getComparisonOutcomeVisual('no_lower_risk_found'));
+  });
+});
+
+describe('getAllRelevantAdvisories / getZoneOnlyAdvisories', () => {
+  it('returns an empty list when there are no hazard_exposures', () => {
+    expect(getAllRelevantAdvisories(makeRisk())).toEqual([]);
+    expect(getZoneOnlyAdvisories(makeRisk())).toEqual([]);
+  });
+
+  it('returns an empty list for a null/undefined risk', () => {
+    expect(getAllRelevantAdvisories(null)).toEqual([]);
+    expect(getAllRelevantAdvisories(undefined)).toEqual([]);
+  });
+
+  it('includes zone-only advisories whose exact exposure cannot be calculated', () => {
+    const risk = makeRisk({
+      hazard_exposures: [makeHazard({ alert_id: 'fw1', event: 'Flood Watch', exposure_method: 'zone_only_uncertain' })],
+    });
+    expect(getZoneOnlyAdvisories(risk)).toHaveLength(1);
+    expect(getAllRelevantAdvisories(risk)).toHaveLength(1);
+  });
+
+  it('includes precisely-measured polygon advisories alongside zone-only ones', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        makeHazard({ alert_id: 'fw1', event: 'Flood Watch', exposure_method: 'zone_only_uncertain' }),
+        makeHazard({ alert_id: 'tw1', event: 'Tornado Warning', exposure_method: 'polygon_intersection', exposure_miles: 12 }),
+      ],
+    });
+    const all = getAllRelevantAdvisories(risk);
+    expect(all).toHaveLength(2);
+    expect(getZoneOnlyAdvisories(risk)).toHaveLength(1);
+  });
+
+  it('excludes hazards whose timing means they will not actually be active when the route arrives', () => {
+    const risk = makeRisk({
+      hazard_exposures: [makeHazard({ alert_id: 'expired1', temporally_relevant: false })],
+    });
+    expect(getAllRelevantAdvisories(risk)).toEqual([]);
+  });
+
+  it('deduplicates by alert_id', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        makeHazard({ alert_id: 'dup1' }),
+        makeHazard({ alert_id: 'dup1' }),
+      ],
+    });
+    expect(getAllRelevantAdvisories(risk)).toHaveLength(1);
+  });
+
+  it('handles multiple distinct advisories affecting the same route (multi-warning scenario)', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        makeHazard({ alert_id: 'fw1', event: 'Flood Watch', exposure_method: 'zone_only_uncertain' }),
+        makeHazard({ alert_id: 'wa1', event: 'Wind Advisory', exposure_method: 'zone_only_uncertain' }),
+        makeHazard({ alert_id: 'tw1', event: 'Tornado Warning', exposure_method: 'polygon_intersection', exposure_miles: 20 }),
+      ],
+    });
+    expect(getAllRelevantAdvisories(risk)).toHaveLength(3);
+    expect(getZoneOnlyAdvisories(risk)).toHaveLength(2);
+  });
+});
+
+describe('formatAdvisorySummary', () => {
+  it('returns an empty string for no advisories', () => {
+    expect(formatAdvisorySummary([])).toBe('');
+  });
+
+  it('names the single advisory directly when there is only one', () => {
+    expect(formatAdvisorySummary([makeHazard({ event: 'Flood Watch' })])).toBe('1 active advisory: Flood Watch');
+  });
+
+  it('shows a compact count when there are multiple advisories (avoids clutter)', () => {
+    const advisories = [makeHazard({ alert_id: 'a' }), makeHazard({ alert_id: 'b' }), makeHazard({ alert_id: 'c' })];
+    expect(formatAdvisorySummary(advisories)).toBe('3 active advisories');
+  });
+});
+
+describe('formatAdvisoryDetailLine', () => {
+  it('labels a zone-only advisory as area-wide with unmapped exact impact', () => {
+    const line = formatAdvisoryDetailLine(makeHazard({ event: 'Flood Watch', exposure_method: 'zone_only_uncertain' }));
+    expect(line).toContain('Flood Watch');
+    expect(line).toContain('not precisely mapped');
+  });
+
+  it('includes the real exposure distance for a precisely-measured polygon advisory', () => {
+    const line = formatAdvisoryDetailLine(
+      makeHazard({ event: 'Tornado Warning', exposure_method: 'polygon_intersection', exposure_miles: 12.4 })
+    );
+    expect(line).toBe('Tornado Warning (~12 mi along this route)');
+  });
+
+  it('omits a distance suffix when a polygon advisory somehow has zero measured miles', () => {
+    const line = formatAdvisoryDetailLine(
+      makeHazard({ event: 'Severe Thunderstorm Warning', exposure_method: 'polygon_intersection', exposure_miles: 0 })
+    );
+    expect(line).toBe('Severe Thunderstorm Warning');
+  });
+});
+
+describe('getUncertaintyDisplayText', () => {
+  it('surfaces the real backend-provided uncertainty reason verbatim', () => {
+    const risk = makeRisk({ uncertain: true, uncertainty_reason: 'Weather coverage gap of 45 miles could hide an undetected hazard.' });
+    expect(getUncertaintyDisplayText(risk)).toBe('Weather coverage gap of 45 miles could hide an undetected hazard.');
+  });
+
+  it('falls back to a generic message only when no reason was actually provided', () => {
+    const risk = makeRisk({ uncertain: true, uncertainty_reason: null });
+    expect(getUncertaintyDisplayText(risk)).toBe('Weather data incomplete for this route.');
+  });
+
+  it('never throws for a missing risk object', () => {
+    expect(getUncertaintyDisplayText(null)).toBe('Weather data incomplete for this route.');
+    expect(getUncertaintyDisplayText(undefined)).toBe('Weather data incomplete for this route.');
+  });
+});
+
+describe('buildCardAccessibilityLabel (accessibility)', () => {
+  it('includes the route label, distance, and duration', () => {
+    const label = buildCardAccessibilityLabel(makeOption({ label: 'Route 2', distanceMiles: 110.4, durationMinutes: 128 }));
+    expect(label).toContain('Route 2');
+    expect(label).toContain('110 miles');
+    expect(label).toContain('128 minutes');
+  });
+
+  it('describes the risk level using the calculated-exposure framing, never an unqualified safety claim', () => {
+    const label = buildCardAccessibilityLabel(makeOption({ risk: makeRisk({ risk_level: 'low' }) }));
+    expect(label).toContain('calculated weather-exposure risk level: low');
+  });
+
+  it('describes a lower_risk badge including the point improvement', () => {
+    const label = buildCardAccessibilityLabel(
+      makeOption({ badge: { kind: 'lower_risk', pointsBetter: 42 } })
+    );
+    expect(label).toContain('lower weather exposure');
+    expect(label).toContain('42 points better');
+  });
+
+  it('describes a restricted badge clearly for screen readers', () => {
+    const label = buildCardAccessibilityLabel(makeOption({ badge: { kind: 'restricted' } }));
+    expect(label).toContain('restricted');
+    expect(label).toContain('not suitable for this vehicle');
+  });
+
+  it('includes the real uncertainty reason for an uncertain badge, not a generic placeholder', () => {
+    const label = buildCardAccessibilityLabel(
+      makeOption({
+        badge: { kind: 'uncertain' },
+        risk: makeRisk({ uncertain: true, uncertainty_reason: 'Vehicle height/clearance could not be verified for this route.' }),
+      })
+    );
+    expect(label).toContain('Vehicle height/clearance could not be verified for this route.');
+  });
+
+  it('never throws when risk is null', () => {
+    expect(() => buildCardAccessibilityLabel(makeOption({ risk: null, badge: { kind: 'none' } }))).not.toThrow();
+  });
+});
+
