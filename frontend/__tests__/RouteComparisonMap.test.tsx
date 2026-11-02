@@ -42,4 +42,13 @@ describe('generateRouteComparisonMapHtml', () => {
     expect(html).toContain('<div id="map">');
     expect(html).toContain('#2563eb');
   });
+
+  it('embeds a distinct 4th color for the full primary + 3-alternates set', () => {
+    const fourRoutes = [makeOption(0, encoded), makeOption(1, encoded), makeOption(2, encoded), makeOption(3, encoded)];
+    const html = generateRouteComparisonMapHtml(fourRoutes, 0, 5);
+    expect(html).toContain('#2563eb');
+    expect(html).toContain('#f97316');
+    expect(html).toContain('#a855f7');
+    expect(html).toContain('#14b8a6');
+  });
 });

@@ -65,7 +65,7 @@ export interface RouteWeatherResponseLike {
   weather_reroute?: WeatherRerouteAssessment | null;
 }
 
-const MAX_ALTERNATES = 2;
+const MAX_ALTERNATES = 3;
 
 function findRisk(weatherReroute: WeatherRerouteAssessment | null | undefined, routeIndex: number): RouteWeatherRisk | null {
   if (!weatherReroute || !Array.isArray(weatherReroute.routes)) return null;
@@ -88,13 +88,12 @@ function resolveBadge(
   return { kind: 'none' };
 }
 
-/** Builds the unified list of route options (primary + up to 2 alternates) the UI renders. */
 function safeNumber(value: unknown, fallback: number = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** Builds the unified list of route options (primary + up to 2 alternates) the UI renders.
+/** Builds the unified list of route options (primary + up to 3 alternates) the UI renders.
  * Defensive against malformed/partial backend data: never throws, skips entries that are
  * missing geometry, and falls back numeric fields to 0 rather than rendering "NaN". */
 export function buildRouteOptions(data: RouteWeatherResponseLike): RouteOption[] {
@@ -171,8 +170,11 @@ export function getRiskLevelColor(level: string | null | undefined): string {
   }
 }
 
-/** Fixed, accessible palette for up to 3 routes — distinct hues plus a numbered marker, never color alone. */
-export const ROUTE_COLORS = ['#2563eb', '#f97316', '#a855f7'];
+/** Fixed, accessible palette for up to 4 routes (primary + up to 3 alternates) — distinct hues
+ * plus a numbered marker, never color alone. Teal was chosen as the 4th color for maximum
+ * distinguishability from the existing blue/orange/purple set, including for common color-vision
+ * deficiencies, and to avoid clashing with the green/red already used for risk badges elsewhere. */
+export const ROUTE_COLORS = ['#2563eb', '#f97316', '#a855f7', '#14b8a6'];
 
 // Shaping-only budget: auto-generated points along the selected route's road path used purely
 // to bias Google Maps' routing engine. Required user-entered stops are never counted against or

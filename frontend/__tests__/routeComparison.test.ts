@@ -8,6 +8,7 @@ import {
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
   MAX_SHAPING_WAYPOINTS,
+  ROUTE_COLORS,
   RouteWeatherResponseLike,
   WeatherRerouteAssessment,
   RouteWeatherRisk,
@@ -57,19 +58,21 @@ const baseRoute: RouteWeatherResponseLike = {
 };
 
 describe('buildRouteOptions', () => {
-  it('includes the primary route plus up to two alternates, capped at 2', () => {
+  it('includes the primary route plus up to three alternates, capped at 3', () => {
     const options = buildRouteOptions({
       ...baseRoute,
       route_alternatives: [
         ...baseRoute.route_alternatives!,
         { index: 3, route_geometry: 'alt3_geom', distance_miles: 300, duration_minutes: 300 },
+        { index: 4, route_geometry: 'alt4_geom', distance_miles: 400, duration_minutes: 400 },
       ],
     });
-    expect(options).toHaveLength(3); // primary + 2, third alternate dropped
+    expect(options).toHaveLength(4); // primary + 3, fourth alternate dropped
     expect(options[0].index).toBe(0);
     expect(options[0].label).toBe('Current Route');
     expect(options[1].label).toBe('Route 2');
     expect(options[2].label).toBe('Route 3');
+    expect(options[3].label).toBe('Route 4');
   });
 
   it('computes added distance/duration relative to the primary route', () => {
@@ -186,6 +189,14 @@ describe('buildRouteOptions', () => {
     });
     const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute });
     expect(options[1].badge).toEqual({ kind: 'uncertain' });
+  });
+});
+
+describe('ROUTE_COLORS', () => {
+  it('provides exactly 4 distinct colors to cover primary + up to 3 alternates', () => {
+    expect(ROUTE_COLORS).toHaveLength(4);
+    expect(new Set(ROUTE_COLORS).size).toBe(4);
+    ROUTE_COLORS.forEach((c) => expect(c).toMatch(/^#[0-9a-f]{6}$/i));
   });
 });
 
