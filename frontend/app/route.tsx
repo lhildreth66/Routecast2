@@ -22,6 +22,19 @@ import { format, parseISO } from 'date-fns';
 import axios from 'axios';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
+import {
+  buildRouteOptions,
+  getComparisonStatusMessage,
+  buildNavigationWaypoints,
+  buildGoogleMapsDirectionsUrl,
+  decodePolyline,
+  ROUTE_COLORS,
+  RouteOption,
+  RouteGeometryOption,
+  WeatherRerouteAssessment,
+} from './utils/routeComparison';
+import RouteComparisonMap from './components/RouteComparisonMap';
+import RouteOptionCard from './components/RouteOptionCard';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -143,6 +156,13 @@ interface RouteData {
   reroute_reason: string | null;
   trucker_warnings: string[];
   ai_summary: string | null;
+  // Smart Weather Rerouting Phase 0/1 (Android Compare Routes feature) — additive/optional.
+  route_geometry?: string;
+  route_alternatives?: RouteGeometryOption[];
+  weather_reroute?: WeatherRerouteAssessment | null;
+  // Required user-entered stops, in trip order — must never be dropped/replaced by the
+  // auto-generated shaping waypoints used to bias alternate-route navigation handoff.
+  stops?: { location: string; type?: string }[];
 }
 
 const formatDuration = (minutes: number): string => {
@@ -433,6 +453,20 @@ export default function RouteScreen() {
   }, [routeData]);
   const showAllClear = alerts.length === 0 && hazardSegments.length === 0;
 
+  // Compare Routes (Android-only; route.tsx's existing screen/state is otherwise untouched)
+  const [showCompareRoutes, setShowCompareRoutes] = useState(false);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const routeOptions: RouteOption[] = useMemo(
+    () => (routeData ? buildRouteOptions(routeData) : []),
+    [routeData]
+  );
+  const hasAlternates = routeOptions.length > 1;
+  const comparisonStatusMessage = useMemo(
+    () => getComparisonStatusMessage(routeData?.weather_reroute),
+    [routeData?.weather_reroute]
+  );
+
+
   useEffect(() => {
     console.log('Alerts screen data', {
       alertsLength: alerts?.length ?? 0,
@@ -569,6 +603,25 @@ export default function RouteScreen() {
     Linking.openURL(url);
   };
 
+  // Compare Routes navigation handoff for a NON-primary route (Android only). The primary
+  // route's own "Start Navigation" behavior above is unchanged. Required user-entered stops
+  // are always included and never displaced by the auto-generated shaping waypoints; Google
+  // Maps still computes its own path through them — this biases it toward the selected road,
+  // it does not guarantee exact route preservation.
+  const openInMapsForRoute = (option: RouteOption) => {
+    if (!routeData) return;
+    if (option.index === 0) {
+      openInMaps();
+      return;
+    }
+    const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
+    const coords = decodePolyline(option.routeGeometry);
+    const waypoints = buildNavigationWaypoints(requiredStops, coords);
+    const url = buildGoogleMapsDirectionsUrl(routeData.origin, routeData.destination, waypoints);
+    Linking.openURL(url);
+  };
+
+
   const shareRoute = async () => {
     if (!routeData) return;
     
@@ -660,6 +713,81 @@ export default function RouteScreen() {
           <Text style={styles.statValue}>{routeData.total_duration_minutes ? formatDuration(routeData.total_duration_minutes) : '--'}</Text>
         </View>
       </View>
+
+      {/* Compare Routes entry point — Android only, and only when alternates exist.
+          Does not alter the existing "Reroute Recommended" banner or any field above. */}
+      {Platform.OS === 'android' && hasAlternates && (
+        <TouchableOpacity style={styles.compareRoutesBtn} onPress={() => { setSelectedRouteIndex(0); setShowCompareRoutes(true); }}>
+          <Ionicons name="git-compare-outline" size={18} color="#60a5fa" />
+          <Text style={styles.compareRoutesBtnText}>
+            Compare Routes ({routeOptions.length - 1} alternative{routeOptions.length - 1 === 1 ? '' : 's'})
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color="#60a5fa" />
+        </TouchableOpacity>
+      )}
+
+      {/* Compare Routes Modal — Android only. Purely a preview: selecting a route here
+          never overwrites routeData (the primary route's weather/directions/safety score
+          shown on this screen are untouched regardless of what is selected below). */}
+      {Platform.OS === 'android' && showCompareRoutes && (
+        <Modal transparent animationType="slide">
+          <View style={styles.radarModalOverlay}>
+            <View style={styles.radarModalContent}>
+              <View style={styles.radarHeader}>
+                <View style={styles.radarHeaderLeft}>
+                  <Ionicons name="git-compare-outline" size={24} color="#60a5fa" />
+                  <Text style={styles.radarTitle}>Compare Routes</Text>
+                </View>
+                <TouchableOpacity onPress={() => setShowCompareRoutes(false)}>
+                  <Ionicons name="close" size={28} color="#fff" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.compareMapWrap}>
+                <RouteComparisonMap routes={routeOptions} selectedIndex={selectedRouteIndex} />
+              </View>
+
+              <ScrollView style={styles.compareCardsScroll}>
+                <View style={styles.compareStatusBanner}>
+                  <Ionicons
+                    name={routeData.weather_reroute ? 'information-circle' : 'help-circle-outline'}
+                    size={16}
+                    color="#a1a1aa"
+                  />
+                  <Text style={styles.compareStatusText}>{comparisonStatusMessage}</Text>
+                </View>
+
+                {routeOptions.map((option, i) => (
+                  <RouteOptionCard
+                    key={option.index}
+                    option={option}
+                    color={ROUTE_COLORS[i] || '#6b7280'}
+                    isSelected={selectedRouteIndex === i}
+                    onPress={() => setSelectedRouteIndex(i)}
+                  />
+                ))}
+
+                {selectedRouteIndex !== 0 && (
+                  <View style={styles.compareCaveatBox}>
+                    <Ionicons name="alert-circle-outline" size={16} color="#eab308" />
+                    <Text style={styles.compareCaveatText}>
+                      Google Maps will calculate its own path to this destination — it may not exactly match the route shown here.
+                    </Text>
+                  </View>
+                )}
+
+                <TouchableOpacity
+                  style={styles.compareUseRouteBtn}
+                  onPress={() => openInMapsForRoute(routeOptions[selectedRouteIndex])}
+                >
+                  <Ionicons name="navigate" size={18} color="#fff" />
+                  <Text style={styles.compareUseRouteBtnText}>Use This Route's Directions</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      )}
 
       {/* Radar Map Modal */}
       {showRadarMap && (
@@ -1778,6 +1906,75 @@ const styles = StyleSheet.create({
   },
   radarWebView: {
     flex: 1,
+  },
+  // Compare Routes styles
+  compareRoutesBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1e3a5f',
+    marginHorizontal: 16,
+    marginTop: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    gap: 8,
+  },
+  compareRoutesBtnText: {
+    color: '#60a5fa',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  compareMapWrap: {
+    height: '40%',
+  },
+  compareCardsScroll: {
+    flex: 1,
+  },
+  compareStatusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  compareStatusText: {
+    color: '#d4d4d8',
+    fontSize: 13,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  compareCaveatBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#3f2f0a',
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 12,
+    padding: 10,
+    borderRadius: 10,
+  },
+  compareCaveatText: {
+    color: '#eab308',
+    fontSize: 12,
+    flex: 1,
+  },
+  compareUseRouteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#2563eb',
+    marginHorizontal: 16,
+    marginVertical: 16,
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 8,
+  },
+  compareUseRouteBtnText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
   },
   // Chat styles
   chatFab: {

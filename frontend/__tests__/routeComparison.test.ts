@@ -1,0 +1,319 @@
+import {
+  buildRouteOptions,
+  getComparisonStatusMessage,
+  formatAddedDistance,
+  formatAddedDuration,
+  getRiskLevelColor,
+  pickIntermediateWaypoints,
+  buildNavigationWaypoints,
+  buildGoogleMapsDirectionsUrl,
+  MAX_SHAPING_WAYPOINTS,
+  RouteWeatherResponseLike,
+  WeatherRerouteAssessment,
+  RouteWeatherRisk,
+} from '../app/utils/routeComparison';
+
+function makeRisk(overrides: Partial<RouteWeatherRisk> = {}): RouteWeatherRisk {
+  return {
+    route_index: 0,
+    distance_miles: 100,
+    duration_minutes: 120,
+    risk_score: 80,
+    risk_level: 'low',
+    hazard_count: 0,
+    severe_weather: false,
+    worst_road_condition: null,
+    vehicle_restriction_checked: true,
+    vehicle_restriction_blocked: false,
+    uncertain: false,
+    uncertainty_reason: null,
+    eta_adjusted: false,
+    forecast_horizon_limited: false,
+    summary: '',
+    ...overrides,
+  };
+}
+
+function makeAssessment(overrides: Partial<WeatherRerouteAssessment> = {}): WeatherRerouteAssessment {
+  return {
+    schema_version: 1,
+    routes: [],
+    recommended_route_index: null,
+    reroute_recommended: false,
+    message: 'No safer alternate route found.',
+    uncertain: false,
+    ...overrides,
+  };
+}
+
+const baseRoute: RouteWeatherResponseLike = {
+  route_geometry: 'primary_geom',
+  total_distance_miles: 174,
+  total_duration_minutes: 180,
+  route_alternatives: [
+    { index: 1, route_geometry: 'alt1_geom', distance_miles: 182, duration_minutes: 195 },
+    { index: 2, route_geometry: 'alt2_geom', distance_miles: 188, duration_minutes: 200 },
+  ],
+};
+
+describe('buildRouteOptions', () => {
+  it('includes the primary route plus up to two alternates, capped at 2', () => {
+    const options = buildRouteOptions({
+      ...baseRoute,
+      route_alternatives: [
+        ...baseRoute.route_alternatives!,
+        { index: 3, route_geometry: 'alt3_geom', distance_miles: 300, duration_minutes: 300 },
+      ],
+    });
+    expect(options).toHaveLength(3); // primary + 2, third alternate dropped
+    expect(options[0].index).toBe(0);
+    expect(options[0].label).toBe('Current Route');
+    expect(options[1].label).toBe('Route 2');
+    expect(options[2].label).toBe('Route 3');
+  });
+
+  it('computes added distance/duration relative to the primary route', () => {
+    const options = buildRouteOptions(baseRoute);
+    expect(options[0].addedDistanceMiles).toBeNull();
+    expect(options[1].addedDistanceMiles).toBeCloseTo(8);
+    expect(options[1].addedDurationMinutes).toBeCloseTo(15);
+  });
+
+  it('returns only the primary route when there are no alternatives', () => {
+    const options = buildRouteOptions({ route_geometry: 'g', total_distance_miles: 50, total_duration_minutes: 60 });
+    expect(options).toHaveLength(1);
+  });
+
+  it('returns an empty list when route_geometry is missing entirely', () => {
+    const options = buildRouteOptions({});
+    expect(options).toHaveLength(0);
+  });
+
+  it('skips alternates with no geometry rather than rendering a broken card', () => {
+    const options = buildRouteOptions({
+      ...baseRoute,
+      route_alternatives: [{ index: 1, route_geometry: '', distance_miles: 10, duration_minutes: 10 }],
+    });
+    expect(options).toHaveLength(1);
+  });
+
+  it('never throws and returns an empty list for completely malformed input', () => {
+    expect(() => buildRouteOptions(null as any)).not.toThrow();
+    expect(() => buildRouteOptions(undefined as any)).not.toThrow();
+    expect(buildRouteOptions(null as any)).toEqual([]);
+  });
+
+  it('never throws when route_alternatives is not an array (malformed backend payload)', () => {
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: 'not-an-array' as any });
+    expect(options).toHaveLength(1); // primary only, malformed alternatives silently ignored
+  });
+
+  it('never throws when an alternative entry is null/malformed', () => {
+    const options = buildRouteOptions({
+      ...baseRoute,
+      route_alternatives: [null as any, { index: 1, route_geometry: 'alt_geom', distance_miles: 5, duration_minutes: 5 }],
+    });
+    expect(options).toHaveLength(2); // primary + the one valid alternative
+  });
+
+  it('falls back non-numeric distance/duration fields to 0 instead of producing NaN', () => {
+    const options = buildRouteOptions({
+      route_geometry: 'g',
+      total_distance_miles: 'not-a-number' as any,
+      total_duration_minutes: undefined,
+      route_alternatives: [{ index: 1, route_geometry: 'alt', distance_miles: NaN, duration_minutes: null as any }],
+    });
+    expect(Number.isNaN(options[0].distanceMiles)).toBe(false);
+    expect(Number.isNaN(options[1].distanceMiles)).toBe(false);
+    expect(Number.isNaN(options[1].addedDistanceMiles)).toBe(false);
+  });
+
+  it('attaches no risk/badge when weather_reroute is absent', () => {
+    const options = buildRouteOptions(baseRoute);
+    options.forEach((o) => {
+      expect(o.risk).toBeNull();
+      expect(o.badge).toEqual({ kind: 'none' });
+    });
+  });
+
+  it('badges the backend-recommended alternate as lower_risk with the correct point delta', () => {
+    const weather_reroute = makeAssessment({
+      recommended_route_index: 1,
+      reroute_recommended: true,
+      message: 'Alternate route 1 reduces weather risk (+40 safety points).',
+      routes: [
+        makeRisk({ route_index: 0, risk_score: 40 }),
+        makeRisk({ route_index: 1, risk_score: 80 }),
+        makeRisk({ route_index: 2, risk_score: 60 }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, weather_reroute });
+    expect(options[0].badge).toEqual({ kind: 'none' }); // never badge the primary
+    expect(options[1].badge).toEqual({ kind: 'lower_risk', pointsBetter: 40 });
+    expect(options[2].badge).toEqual({ kind: 'none' }); // not recommended, not blocked/uncertain
+  });
+
+  it('never badges a recommendation when the backend did not recommend one', () => {
+    const weather_reroute = makeAssessment({
+      recommended_route_index: null,
+      reroute_recommended: false,
+      routes: [makeRisk({ route_index: 0 }), makeRisk({ route_index: 1, risk_score: 95 }), makeRisk({ route_index: 2 })],
+    });
+    const options = buildRouteOptions({ ...baseRoute, weather_reroute });
+    options.forEach((o) => expect(o.badge.kind).not.toBe('lower_risk'));
+  });
+
+  it('badges a blocked route as restricted even if its risk score looks good, and never as lower_risk', () => {
+    const weather_reroute = makeAssessment({
+      recommended_route_index: null,
+      routes: [
+        makeRisk({ route_index: 0, risk_score: 40 }),
+        makeRisk({ route_index: 1, risk_score: 95, vehicle_restriction_blocked: true }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute });
+    expect(options[1].badge).toEqual({ kind: 'restricted' });
+  });
+
+  it('badges an uncertain route as uncertain, never claiming it is safer', () => {
+    const weather_reroute = makeAssessment({
+      recommended_route_index: null,
+      uncertain: true,
+      routes: [
+        makeRisk({ route_index: 0, risk_score: 40 }),
+        makeRisk({ route_index: 1, risk_score: 95, uncertain: true, uncertainty_reason: 'incomplete data' }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute });
+    expect(options[1].badge).toEqual({ kind: 'uncertain' });
+  });
+});
+
+describe('getComparisonStatusMessage', () => {
+  it('returns the explicit unavailable message when weather_reroute is null (SMART_REROUTE_ENABLED=0)', () => {
+    expect(getComparisonStatusMessage(null)).toBe('Weather-risk comparison unavailable.');
+  });
+
+  it('returns the explicit unavailable message when weather_reroute is undefined', () => {
+    expect(getComparisonStatusMessage(undefined)).toBe('Weather-risk comparison unavailable.');
+  });
+
+  it('passes through the backend "no safer alternate" message verbatim', () => {
+    const assessment = makeAssessment({ message: 'No safer alternate route found.' });
+    expect(getComparisonStatusMessage(assessment)).toBe('No safer alternate route found.');
+  });
+
+  it('passes through the backend recommendation message verbatim', () => {
+    const assessment = makeAssessment({ message: 'Alternate route 1 reduces weather risk (+40 safety points).' });
+    expect(getComparisonStatusMessage(assessment)).toBe('Alternate route 1 reduces weather risk (+40 safety points).');
+  });
+});
+
+describe('formatAddedDistance / formatAddedDuration', () => {
+  it('labels the primary route distinctly from a numeric delta', () => {
+    expect(formatAddedDistance(null)).toBe('Current route');
+  });
+
+  it('formats a positive delta with a plus sign', () => {
+    expect(formatAddedDistance(8)).toBe('+8 mi');
+    expect(formatAddedDuration(15)).toBe('+15 min');
+  });
+
+  it('formats a negative delta with a minus sign (a shorter alternate)', () => {
+    expect(formatAddedDistance(-5)).toBe('-5 mi');
+  });
+
+  it('treats near-zero deltas as "same"', () => {
+    expect(formatAddedDistance(0.2)).toBe('Same distance');
+    expect(formatAddedDuration(0.5)).toBe('Same time');
+  });
+});
+
+describe('getRiskLevelColor', () => {
+  it.each([
+    ['low', '#22c55e'],
+    ['moderate', '#eab308'],
+    ['high', '#f97316'],
+    ['extreme', '#ef4444'],
+    [null, '#6b7280'],
+    ['unknown-level', '#6b7280'],
+  ])('maps %s to %s', (level, color) => {
+    expect(getRiskLevelColor(level as any)).toBe(color);
+  });
+});
+
+describe('pickIntermediateWaypoints', () => {
+  it('returns no waypoints for a 2-point (origin/destination only) route', () => {
+    expect(pickIntermediateWaypoints([[0, 0], [1, 1]])).toEqual([]);
+  });
+
+  it('returns all interior points when there are fewer than the max', () => {
+    const coords: [number, number][] = [[0, 0], [1, 1], [2, 2], [3, 3]];
+    expect(pickIntermediateWaypoints(coords, 3)).toEqual([[1, 1], [2, 2]]);
+  });
+
+  it('never returns more than the configured max, even for a very long route', () => {
+    const coords: [number, number][] = Array.from({ length: 500 }, (_, i) => [i, i] as [number, number]);
+    const picked = pickIntermediateWaypoints(coords);
+    expect(picked.length).toBeLessThanOrEqual(MAX_SHAPING_WAYPOINTS);
+  });
+
+  it('spreads picked points across the route rather than clustering near the start', () => {
+    const coords: [number, number][] = Array.from({ length: 100 }, (_, i) => [i, i] as [number, number]);
+    const picked = pickIntermediateWaypoints(coords, 3);
+    const lats = picked.map((p) => p[0]);
+    expect(Math.max(...lats)).toBeGreaterThan(60);
+  });
+});
+
+describe('buildNavigationWaypoints', () => {
+  const longCoords: [number, number][] = Array.from({ length: 100 }, (_, i) => [i, i] as [number, number]);
+
+  it('includes every required stop, never dropping or reordering them', () => {
+    const result = buildNavigationWaypoints(['Stop A', 'Stop B'], longCoords);
+    expect(result[0]).toBe('Stop A');
+    expect(result[1]).toBe('Stop B');
+  });
+
+  it('fills only the remaining budget with shaping points after required stops', () => {
+    const result = buildNavigationWaypoints(['Stop A'], longCoords, 3);
+    expect(result).toHaveLength(3); // 1 required stop + 2 shaping points (budget 3 - 1)
+    expect(result[0]).toBe('Stop A');
+  });
+
+  it('adds zero shaping points when required stops already meet or exceed the budget', () => {
+    const result = buildNavigationWaypoints(['Stop A', 'Stop B', 'Stop C', 'Stop D'], longCoords, 3);
+    expect(result).toEqual(['Stop A', 'Stop B', 'Stop C', 'Stop D']); // all 4 stops preserved, no shaping added
+  });
+
+  it('filters out blank/empty stop entries without affecting valid ones', () => {
+    const result = buildNavigationWaypoints(['', '  ', 'Stop A'], longCoords, 3);
+    expect(result).toContain('Stop A');
+    expect(result.filter((w) => w === '')).toHaveLength(0);
+  });
+
+  it('adds only shaping points when there are no required stops', () => {
+    const result = buildNavigationWaypoints([], longCoords, 3);
+    expect(result).toHaveLength(3);
+  });
+});
+
+describe('buildGoogleMapsDirectionsUrl', () => {
+  it('builds a valid Directions URL with no waypoints', () => {
+    const url = buildGoogleMapsDirectionsUrl('Seattle, WA', 'Portland, OR', []);
+    expect(url).toContain('https://www.google.com/maps/dir/?');
+    expect(url).toContain('origin=Seattle%2C+WA');
+    expect(url).toContain('destination=Portland%2C+OR');
+    expect(url).not.toContain('waypoints=');
+  });
+
+  it('includes a pipe-separated waypoints param when points are provided', () => {
+    const url = buildGoogleMapsDirectionsUrl('A', 'B', ['1.5,2.5', '3.5,4.5']);
+    expect(url).toContain('waypoints=1.5%2C2.5%7C3.5%2C4.5');
+  });
+
+  it('preserves a required stop address alongside lat,lng shaping points, in order', () => {
+    const url = buildGoogleMapsDirectionsUrl('A', 'B', ['123 Main St, Springfield', '1.5,2.5']);
+    expect(url).toContain('waypoints=123+Main+St%2C+Springfield%7C1.5%2C2.5');
+  });
+});
