@@ -17,6 +17,7 @@ import {
   getRouteExposureMiles,
   getOnRouteAdvisories,
   getNavigationButtonLabel,
+  isSameRouteGeometry,
   MAX_SHAPING_WAYPOINTS,
   ROUTE_COLORS,
   getComparisonOutcomeVisual,
@@ -178,6 +179,7 @@ describe('buildRouteOptions', () => {
 
   it('badges the backend-recommended alternate as lower_risk with the correct point delta', () => {
     const weather_reroute = makeAssessment({
+      comparison_outcome: 'lower_risk_found',
       recommended_route_index: 1,
       reroute_recommended: true,
       message: 'Alternate route 1 reduces weather risk (+40 safety points).',
@@ -191,6 +193,21 @@ describe('buildRouteOptions', () => {
     expect(options[0].badge).toEqual({ kind: 'none' }); // never badge the primary
     expect(options[1].badge).toEqual({ kind: 'lower_risk', pointsBetter: 40 });
     expect(options[2].badge).toEqual({ kind: 'none' }); // not recommended, not blocked/uncertain
+  });
+
+  it('never badges a route as lower_risk if recommended_route_index is set without the matching comparison_outcome (defensive consistency)', () => {
+    const weather_reroute = makeAssessment({
+      comparison_outcome: 'no_lower_risk_found', // inconsistent on purpose: index set, outcome says otherwise
+      recommended_route_index: 1,
+      routes: [
+        makeRisk({ route_index: 0, risk_score: 40 }),
+        makeRisk({ route_index: 1, risk_score: 80 }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute });
+    expect(options[1].badge).toEqual({ kind: 'none' });
+    // getRecommendedOption must agree: never recommend a route without a genuinely matching outcome.
+    expect(getRecommendedOption(options, weather_reroute)?.index).toBe(0);
   });
 
   it('never badges a recommendation when the backend did not recommend one', () => {
@@ -569,16 +586,83 @@ describe('getNavigationButtonLabel', () => {
   });
 });
 
+// Minimal precision-6 polyline encoder for building realistic test fixtures (inverse of
+// decodePolyline) — avoids depending on a second library, same technique as polyline.test.ts.
+function encodeValue(value: number): string {
+  let v = value < 0 ? ~(value << 1) : value << 1;
+  let output = '';
+  while (v >= 0x20) {
+    output += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+    v >>= 5;
+  }
+  output += String.fromCharCode(v + 63);
+  return output;
+}
+function encodePath(coords: [number, number][], precision = 6): string {
+  const factor = Math.pow(10, precision);
+  let output = '';
+  let prevLat = 0;
+  let prevLon = 0;
+  for (const [lat, lon] of coords) {
+    const lat6 = Math.round(lat * factor);
+    const lon6 = Math.round(lon * factor);
+    output += encodeValue(lat6 - prevLat) + encodeValue(lon6 - prevLon);
+    prevLat = lat6;
+    prevLon = lon6;
+  }
+  return output;
+}
+
+describe('isSameRouteGeometry', () => {
+  const straightPath: [number, number][] = [[30, -80], [30.5, -80], [31, -80], [31.5, -80], [32, -80]];
+  const parallelFarPath: [number, number][] = [[30, -81], [30.5, -81], [31, -81], [31.5, -81], [32, -81]]; // ~55mi away
+  const nearlyIdenticalPath: [number, number][] = [[30, -80.001], [30.5, -80.001], [31, -80.0005], [31.5, -80], [32, -80]];
+
+  it('treats identical encoded strings as the same route immediately', () => {
+    const geom = encodePath(straightPath);
+    expect(isSameRouteGeometry(geom, geom)).toBe(true);
+  });
+
+  it('treats two paths that stay within tolerance throughout as the same route', () => {
+    expect(isSameRouteGeometry(encodePath(straightPath), encodePath(nearlyIdenticalPath))).toBe(true);
+  });
+
+  it('does NOT treat two genuinely different, parallel roads as the same route even with similar length', () => {
+    expect(isSameRouteGeometry(encodePath(straightPath), encodePath(parallelFarPath))).toBe(false);
+  });
+
+  it('returns false for unparseable/empty geometry rather than throwing', () => {
+    expect(isSameRouteGeometry('', encodePath(straightPath))).toBe(false);
+    expect(isSameRouteGeometry('not_a_polyline', 'also_not_one')).toBe(false);
+  });
+});
+
 describe('buildRouteOptions dedup', () => {
-  it('skips an alternate that is a near-duplicate (same distance and duration) of another alternate', () => {
+  it('skips an alternate whose path is the same road as another alternate already included, even with slightly different reported mileage/duration', () => {
+    const straightPath: [number, number][] = [[30, -80], [30.5, -80], [31, -80], [31.5, -80], [32, -80]];
+    const geom1 = encodePath(straightPath);
+    const geom2 = encodePath(straightPath.map(([lat, lon]) => [lat, lon + 0.0005] as [number, number])); // same road, trivial rounding diff
     const options = buildRouteOptions({
       ...baseRoute,
       route_alternatives: [
-        { index: 1, route_geometry: 'alt1_geom', distance_miles: 182, duration_minutes: 195 },
-        { index: 2, route_geometry: 'alt2_geom', distance_miles: 182.2, duration_minutes: 195.3 }, // near-duplicate of alt1
+        { index: 1, route_geometry: geom1, distance_miles: 182, duration_minutes: 195 },
+        { index: 2, route_geometry: geom2, distance_miles: 184, duration_minutes: 198 },
       ],
     });
-    expect(options).toHaveLength(2); // primary + alt1 only, alt2 deduped
+    expect(options).toHaveLength(2); // primary + the first alternate only
+  });
+
+  it('never dedupes two alternates with similar distance/duration but genuinely different roads', () => {
+    const pathA: [number, number][] = [[30, -80], [30.5, -80], [31, -80], [31.5, -80], [32, -80]];
+    const pathB: [number, number][] = [[30, -81], [30.5, -81], [31, -81], [31.5, -81], [32, -81]];
+    const options = buildRouteOptions({
+      ...baseRoute,
+      route_alternatives: [
+        { index: 1, route_geometry: encodePath(pathA), distance_miles: 182, duration_minutes: 195 },
+        { index: 2, route_geometry: encodePath(pathB), distance_miles: 182.1, duration_minutes: 195.2 }, // similar stats, different road
+      ],
+    });
+    expect(options).toHaveLength(3); // primary + both genuinely different alternates
   });
 
   it('never dedupes a genuinely distinct alternate just because it happens to match the primary', () => {

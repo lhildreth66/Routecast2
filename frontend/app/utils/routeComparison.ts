@@ -95,7 +95,12 @@ function resolveBadge(
   weatherReroute: WeatherRerouteAssessment | null | undefined
 ): RouteBadge {
   if (routeIndex === 0 || !weatherReroute || !risk) return { kind: 'none' };
-  if (weatherReroute.recommended_route_index === routeIndex) {
+  // Require comparison_outcome === 'lower_risk_found' explicitly, not just a matching
+  // recommended_route_index — keeps this badge permanently in sync with getRecommendedOption/
+  // getRouteLabel's "Safest" label, which both require the same full condition. The backend
+  // never sets recommended_route_index without this outcome today, but this must never be
+  // allowed to silently drift out of sync with the "Safest" label shown elsewhere.
+  if (weatherReroute.recommended_route_index === routeIndex && weatherReroute.comparison_outcome === 'lower_risk_found') {
     const primaryRisk = findRisk(weatherReroute, 0);
     const pointsBetter = primaryRisk ? risk.risk_score - primaryRisk.risk_score : 0;
     return { kind: 'lower_risk', pointsBetter };
@@ -108,6 +113,32 @@ function resolveBadge(
 function safeNumber(value: unknown, fallback: number = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+/** Compares two encoded route polylines to determine whether they represent the same
+ * physical road path \u2014 used for duplicate detection, since distance/duration alone cannot
+ * distinguish two genuinely different roads that happen to be a similar length. Exact string
+ * match is checked first (cheapest, catches literal duplicate provider data); otherwise a
+ * handful of evenly-spaced points along each decoded path are compared, and only flagged as
+ * the same route when every sampled point stays within a small tolerance of the other path at
+ * the equivalent position along its length. This is a coarse sanity check, not navigation-grade
+ * precision \u2014 it only needs to tell "same road" from "different road," not exact alignment. */
+export function isSameRouteGeometry(geometryA: string, geometryB: string, samplePoints: number = 6): boolean {
+  if (geometryA === geometryB) return true;
+  const coordsA = decodePolyline(geometryA);
+  const coordsB = decodePolyline(geometryB);
+  if (coordsA.length < 2 || coordsB.length < 2) return false;
+
+  const TOLERANCE_DEGREES = 0.005; // roughly a few hundred meters at mid-latitudes
+
+  for (let i = 0; i < samplePoints; i++) {
+    const t = i / (samplePoints - 1);
+    const pointA = coordsA[Math.min(coordsA.length - 1, Math.round(t * (coordsA.length - 1)))];
+    const pointB = coordsB[Math.min(coordsB.length - 1, Math.round(t * (coordsB.length - 1)))];
+    const dist = Math.hypot(pointA[0] - pointB[0], pointA[1] - pointB[1]);
+    if (dist > TOLERANCE_DEGREES) return false;
+  }
+  return true;
 }
 
 /** Builds the unified list of route options (primary + up to 3 alternates) the UI renders.
@@ -141,16 +172,13 @@ export function buildRouteOptions(data: RouteWeatherResponseLike): RouteOption[]
     const altIndex = safeNumber(alt.index, options.length);
     const distanceMiles = safeNumber(alt.distance_miles);
     const durationMinutes = safeNumber(alt.duration_minutes);
-    // Defensive dedup: the backend already filters for genuinely-different Mapbox geometries,
-    // but skip an alternate that's still a near-identical duplicate (same distance AND duration,
-    // within a small tolerance) of another ALTERNATE already included — compared only against
-    // other alternates, never the primary, so routes legitimately matching the primary's
-    // distance/duration (or both falling back to 0 on malformed data) are never mistaken for
-    // duplicates of each other.
-    const isNearDuplicate = options.some(
-      (o) => o.index !== 0 && Math.abs(o.distanceMiles - distanceMiles) < 1 && Math.abs(o.durationMinutes - durationMinutes) < 1
+    // Dedup by actual route path, not mileage/duration alone — two genuinely different roads
+    // can coincidentally have similar distance and travel time, and must never be collapsed
+    // into one card. Compared only against other alternates, never the primary.
+    const isDuplicateRoute = options.some(
+      (o) => o.index !== 0 && isSameRouteGeometry(o.routeGeometry, alt.route_geometry)
     );
-    if (isNearDuplicate) continue;
+    if (isDuplicateRoute) continue;
     const risk = findRisk(data?.weather_reroute, altIndex);
     options.push({
       index: altIndex,

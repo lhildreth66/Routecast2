@@ -748,10 +748,13 @@ export default function RouteScreen() {
         </View>
       </View>
 
-      {/* Compare Routes entry point — Android only. When there are no viable alternatives,
-          say so honestly instead of hiding the feature silently; normal navigation of the
-          current route (the primary "Start Navigation" button elsewhere on this screen) is
-          completely unaffected either way. */}
+      {/* Compare Routes entry point — Android only. "No alternate routes" (a geometric fact
+          from the routing provider, true regardless of whether weather evaluation ran at all)
+          is always distinguished from "alternatives existed but none were lower-risk" (shown
+          inside the modal via comparisonStatusMessage) and from "weather evaluation
+          unavailable" (also handled inside the modal, see getComparisonStatusMessage). Normal
+          navigation of the current route (the primary "Start Navigation" button elsewhere on
+          this screen) is completely unaffected by any of these cases. */}
       {Platform.OS === 'android' && hasAlternates && (
         <TouchableOpacity style={styles.compareRoutesBtn} onPress={() => { setSelectedRouteIndex(0); setShowCompareRoutes(true); }}>
           <Ionicons name="git-compare-outline" size={18} color="#60a5fa" />
@@ -761,10 +764,10 @@ export default function RouteScreen() {
           <Ionicons name="chevron-forward" size={16} color="#60a5fa" />
         </TouchableOpacity>
       )}
-      {Platform.OS === 'android' && !hasAlternates && routeData.weather_reroute && (
+      {Platform.OS === 'android' && !hasAlternates && (
         <View style={styles.noAlternativesBox}>
-          <Ionicons name="checkmark-circle-outline" size={16} color="#a1a1aa" />
-          <Text style={styles.noAlternativesText}>No lower-risk alternate route was found for this trip.</Text>
+          <Ionicons name="information-circle-outline" size={16} color="#a1a1aa" />
+          <Text style={styles.noAlternativesText}>No alternate routes are available for this trip.</Text>
         </View>
       )}
 
