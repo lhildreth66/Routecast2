@@ -1,5 +1,5 @@
 import { decodePolyline } from './polyline';
-import { ROUTE_COLORS, RouteOption } from './routeComparison';
+import { ROUTE_COLORS, RouteOption, getRouteHazardPolygons } from './routeComparison';
 
 /**
  * Generates the Compare Routes map HTML (Leaflet inside a WebView, same technique as the
@@ -19,6 +19,11 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
       color: ROUTE_COLORS[i] || '#6b7280',
       label: String(i + 1),
       index: r.index,
+      // Confirmed-on-route hazard polygons only (never zone-only/unconfirmed ones) — see
+      // getRouteHazardPolygons. Missing/invalid geometry is already filtered out there, so
+      // the map never needs to validate GeoJSON itself; an empty list here just means no
+      // polygon is drawn for this route, the map still renders normally either way.
+      hazards: getRouteHazardPolygons(r.risk),
     }))
   );
 
@@ -62,6 +67,29 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
           layers: 'warnings_c', format: 'image/png', transparent: true, version: '1.3.0', opacity: 0.6, zIndex: 400
         }).addTo(map);
 
+        // Added to the map BEFORE the route lines below, so — within Leaflet's default
+        // overlay pane — the translucent hazard polygons always render underneath the
+        // route lines and never visually cover/obscure them. Not interactive (never
+        // intercepts a tap meant for a route line/marker).
+        var hazardLayerGroup = L.layerGroup().addTo(map);
+
+        function renderHazardsForSelected(idx) {
+          hazardLayerGroup.clearLayers();
+          var route = routes[idx];
+          if (!route || !route.hazards) return;
+          route.hazards.forEach(function (h) {
+            try {
+              L.geoJSON(h.geometry, {
+                interactive: false,
+                style: { color: '#dc2626', weight: 1.5, opacity: 0.6, fillColor: '#dc2626', fillOpacity: 0.18 },
+              }).addTo(hazardLayerGroup);
+            } catch (e) {
+              // Malformed geometry must never break the map — already validated server-side,
+              // but this is a last-resort guard against any (geometry present, route still usable).
+            }
+          });
+        }
+
         var lines = [];
         var bounds = [];
         routes.forEach(function (r, i) {
@@ -96,6 +124,8 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
           }
         });
 
+        renderHazardsForSelected(selected);
+
         if (bounds.length > 0) { map.fitBounds(bounds, { padding: [30, 30] }); }
 
         // Called from React Native via injectJavaScript when the user taps a different
@@ -106,6 +136,7 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
             line.setStyle({ weight: isSelected ? 7 : 4, opacity: isSelected ? 1.0 : 0.55 });
             if (isSelected) line.bringToFront();
           });
+          renderHazardsForSelected(idx);
         };
       </script>
     </body>

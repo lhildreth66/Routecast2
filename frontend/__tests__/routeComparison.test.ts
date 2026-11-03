@@ -16,6 +16,7 @@ import {
   formatComparisonSentence,
   getRouteExposureMiles,
   getOnRouteAdvisories,
+  getRouteHazardPolygons,
   getNavigationButtonLabel,
   isSameRouteGeometry,
   MAX_SHAPING_WAYPOINTS,
@@ -574,6 +575,55 @@ describe('getOnRouteAdvisories', () => {
     const onRoute = getOnRouteAdvisories(risk);
     expect(onRoute).toHaveLength(1);
     expect(onRoute[0].alert_id).toBe('a');
+  });
+});
+
+describe('getRouteHazardPolygons', () => {
+  const poly = { type: 'Polygon', coordinates: [[[-80, 30], [-80, 31], [-79, 31], [-79, 30], [-80, 30]]] };
+
+  it('includes only confirmed-on-route hazards that carry valid geometry', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        { alert_id: 'a', event: 'Flood Warning', severity: 'Severe', exposure_miles: 5, exposure_minutes: 10, exposure_method: 'polygon_intersection', entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1, geometry: poly },
+        { alert_id: 'b', event: 'Flood Watch', severity: 'Moderate', exposure_miles: 0, exposure_minutes: 0, exposure_method: 'zone_only_uncertain', entry_mile: null, temporally_relevant: true, shared_with_all_routes: false, weight: 1, geometry: null },
+      ],
+    });
+    const polygons = getRouteHazardPolygons(risk);
+    expect(polygons).toHaveLength(1);
+    expect(polygons[0].alertId).toBe('a');
+    expect(polygons[0].geometry).toEqual(poly);
+  });
+
+  it('skips a polygon_intersection hazard whose geometry is missing (older backend / failed validation)', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        { alert_id: 'a', event: 'Flood Warning', severity: 'Severe', exposure_miles: 5, exposure_minutes: 10, exposure_method: 'polygon_intersection', entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1 },
+      ],
+    });
+    expect(getRouteHazardPolygons(risk)).toHaveLength(0);
+  });
+
+  it('never includes a zone-only hazard even if it somehow carries a geometry value', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        { alert_id: 'a', event: 'Flood Watch', severity: 'Moderate', exposure_miles: 0, exposure_minutes: 0, exposure_method: 'zone_only_uncertain', entry_mile: null, temporally_relevant: true, shared_with_all_routes: false, weight: 1, geometry: poly },
+      ],
+    });
+    expect(getRouteHazardPolygons(risk)).toHaveLength(0);
+  });
+
+  it('dedupes by alert_id defensively, even if the same alert somehow appears twice', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        { alert_id: 'dup', event: 'Flood Warning', severity: 'Severe', exposure_miles: 5, exposure_minutes: 10, exposure_method: 'polygon_intersection', entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1, geometry: poly },
+        { alert_id: 'dup', event: 'Flood Warning', severity: 'Severe', exposure_miles: 5, exposure_minutes: 10, exposure_method: 'polygon_intersection', entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1, geometry: poly },
+      ],
+    });
+    expect(getRouteHazardPolygons(risk)).toHaveLength(1);
+  });
+
+  it('returns an empty list when there is no risk data at all', () => {
+    expect(getRouteHazardPolygons(null)).toEqual([]);
   });
 });
 

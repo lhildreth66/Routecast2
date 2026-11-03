@@ -24,6 +24,11 @@ export interface HazardExposure {
   temporally_relevant: boolean;
   shared_with_all_routes: boolean;
   weight: number;
+  /** Raw NWS GeoJSON polygon/MultiPolygon for map display. Only ever present when
+   * exposure_method === 'polygon_intersection' (never for a zone-only/unconfirmed hazard) —
+   * backend already validates type/coordinates before sending this. Absent on older backend
+   * versions or when validation failed; always optional, never required for correctness. */
+  geometry?: Record<string, any> | null;
 }
 
 export interface RouteWeatherRisk {
@@ -463,6 +468,30 @@ export function getZoneOnlyAdvisories(risk: RouteWeatherRisk | null | undefined)
  * on-road hazard. */
 export function getOnRouteAdvisories(risk: RouteWeatherRisk | null | undefined): HazardExposure[] {
   return getAllRelevantAdvisories(risk).filter((h) => h.exposure_method === 'polygon_intersection');
+}
+
+export interface HazardMapPolygon {
+  alertId: string;
+  event: string;
+  geometry: Record<string, any>;
+}
+
+/** Valid, confirmed-on-route hazard polygons for the map overlay \u2014 only ever from
+ * getOnRouteAdvisories (zone-only/unconfirmed hazards never render a polygon on the map,
+ * matching the same "never present a warning-zone overlap as confirmed" rule used
+ * everywhere else). Deduplicated by alert_id defensively (the backend already dedupes
+ * within one route, but the map must never render the same polygon twice even if that
+ * ever changed). Missing/null/malformed geometry is skipped, never crashes the map. */
+export function getRouteHazardPolygons(risk: RouteWeatherRisk | null | undefined): HazardMapPolygon[] {
+  const seen = new Set<string>();
+  const result: HazardMapPolygon[] = [];
+  for (const h of getOnRouteAdvisories(risk)) {
+    if (!h.geometry || typeof h.geometry !== 'object') continue;
+    if (seen.has(h.alert_id)) continue;
+    seen.add(h.alert_id);
+    result.push({ alertId: h.alert_id, event: h.event, geometry: h.geometry });
+  }
+  return result;
 }
 
 /** One-line compact summary for a card's advisory count — names the single advisory directly
