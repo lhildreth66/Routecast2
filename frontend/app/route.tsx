@@ -487,6 +487,17 @@ export default function RouteScreen() {
   );
   const selectedOption = routeOptions[selectedRouteIndex] ?? recommendedOption;
 
+  // Initialize/re-initialize the selection to the backend-recommended route whenever a NEW
+  // trip's routeOptions/recommendedOption are computed (routeData changed) — recommendedOption
+  // and routeOptions are memoized off routeData, so their object identity only changes on a
+  // genuinely new trip, never just because the driver tapped a different card/pill while
+  // viewing the SAME trip. This must never clobber a deliberate in-trip selection.
+  useEffect(() => {
+    if (!recommendedOption) return;
+    const idx = routeOptions.indexOf(recommendedOption);
+    if (idx !== -1) setSelectedRouteIndex(idx);
+  }, [recommendedOption, routeOptions]);
+
 
   useEffect(() => {
     console.log('Alerts screen data', {
@@ -748,47 +759,26 @@ export default function RouteScreen() {
         </View>
       </View>
 
-      {/* Compare Routes entry point — Android only. "No alternate routes" (a geometric fact
-          from the routing provider, true regardless of whether weather evaluation ran at all)
-          is always distinguished from "alternatives existed but none were lower-risk" (shown
-          inside the modal via comparisonStatusMessage) and from "weather evaluation
-          unavailable" (also handled inside the modal, see getComparisonStatusMessage). Normal
-          navigation of the current route (the primary "Start Navigation" button elsewhere on
-          this screen) is completely unaffected by any of these cases. */}
-      {Platform.OS === 'android' && hasAlternates && (
-        <TouchableOpacity style={styles.compareRoutesBtn} onPress={() => { setSelectedRouteIndex(0); setShowCompareRoutes(true); }}>
-          <Ionicons name="git-compare-outline" size={18} color="#60a5fa" />
-          <Text style={styles.compareRoutesBtnText}>
-            Compare Routes ({routeOptions.length - 1} alternative{routeOptions.length - 1 === 1 ? '' : 's'})
-          </Text>
-          <Ionicons name="chevron-forward" size={16} color="#60a5fa" />
-        </TouchableOpacity>
-      )}
-      {Platform.OS === 'android' && !hasAlternates && (
-        <View style={styles.noAlternativesBox}>
-          <Ionicons name="information-circle-outline" size={16} color="#a1a1aa" />
-          <Text style={styles.noAlternativesText}>No alternate routes are available for this trip.</Text>
-        </View>
-      )}
-
-      {/* Compare Routes Modal — Android only. Purely a preview: selecting a route here
-          never overwrites routeData (the primary route's weather/directions/safety score
-          shown on this screen are untouched regardless of what is selected below). */}
+      {/* Route Map Modal — Android only. A map-focused view of the same route options shown
+          below; purely a visual selection aid (tap a line/marker or a numbered pill), never a
+          second source of truth. Selecting here updates the exact same selectedRouteIndex the
+          main screen's card/button already read/write — no separate state, no second Navigate
+          button. Selecting a route here never overwrites routeData itself. */}
       {Platform.OS === 'android' && showCompareRoutes && (
         <Modal transparent animationType="slide">
           <View style={styles.radarModalOverlay}>
             <View style={styles.radarModalContent}>
               <View style={styles.radarHeader}>
                 <View style={styles.radarHeaderLeft}>
-                  <Ionicons name="git-compare-outline" size={24} color="#60a5fa" />
-                  <Text style={styles.radarTitle}>Compare Routes</Text>
+                  <Ionicons name="map-outline" size={24} color="#60a5fa" />
+                  <Text style={styles.radarTitle}>Route Map</Text>
                 </View>
                 <TouchableOpacity onPress={() => setShowCompareRoutes(false)}>
                   <Ionicons name="close" size={28} color="#fff" />
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.compareMapWrap}>
+              <View style={styles.compareMapWrapFull}>
                 <RouteComparisonMap
                   routes={routeOptions}
                   selectedIndex={selectedRouteIndex}
@@ -796,96 +786,24 @@ export default function RouteScreen() {
                 />
               </View>
 
-              <ScrollView style={styles.compareCardsScroll}>
-                <View style={styles.compareStatusBanner}>
-                  <Ionicons
-                    name={routeData.weather_reroute ? (comparisonOutcomeVisual.icon as any) : 'help-circle-outline'}
-                    size={16}
-                    color={routeData.weather_reroute ? comparisonOutcomeVisual.color : '#a1a1aa'}
-                  />
-                  <Text
-                    style={styles.compareStatusText}
-                    accessibilityLabel={routeData.weather_reroute ? comparisonOutcomeVisual.accessibilityLabel : undefined}
-                  >
-                    {comparisonStatusMessage}
-                  </Text>
-                </View>
-
-                {routeData.weather_reroute && (
-                  <>
-                    <Text style={styles.compareDisclaimerText}>
-                      This is a calculated weather-exposure score, not an overall road-safety guarantee.
-                    </Text>
-                    <Text style={styles.compareDisclaimerText}>
-                      Risk reflects hazard severity, duration, timing, and roadway exposure — not simply the number of alerts.
-                    </Text>
-                  </>
-                )}
-
-                {recommendedOption && (
-                  <RouteOptionCard
-                    key={recommendedOption.index}
-                    option={recommendedOption}
-                    color={ROUTE_COLORS[routeOptions.indexOf(recommendedOption)] || '#6b7280'}
-                    isSelected={selectedRouteIndex === routeOptions.indexOf(recommendedOption)}
-                    onPress={() => setSelectedRouteIndex(routeOptions.indexOf(recommendedOption))}
-                    displayLabel={getRouteLabel(recommendedOption, routeOptions, recommendedOption)}
-                    prominent
-                  />
-                )}
-
-                {otherOptions.length > 0 && (
+              <View style={styles.routePillRow}>
+                {routeOptions.map((option, idx) => (
                   <TouchableOpacity
-                    style={styles.seeOtherOptionsRow}
-                    onPress={() => setOtherOptionsExpanded((prev) => !prev)}
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: otherOptionsExpanded }}
+                    key={option.index}
+                    style={[
+                      styles.routePillButton,
+                      { borderColor: ROUTE_COLORS[idx] || '#6b7280' },
+                      selectedRouteIndex === idx && { backgroundColor: ROUTE_COLORS[idx] || '#6b7280' },
+                    ]}
+                    onPress={() => setSelectedRouteIndex(idx)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: selectedRouteIndex === idx }}
+                    accessibilityLabel={getRouteLabel(option, routeOptions, recommendedOption)}
                   >
-                    <Text style={styles.seeOtherOptionsText}>
-                      See Other Options ({otherOptions.length})
-                    </Text>
-                    <Ionicons name={otherOptionsExpanded ? 'chevron-up' : 'chevron-down'} size={18} color="#60a5fa" />
+                    <Text style={styles.routePillButtonText}>{idx + 1}</Text>
                   </TouchableOpacity>
-                )}
-
-                {otherOptionsExpanded && otherOptions.map((option) => {
-                  const arrayIndex = routeOptions.indexOf(option);
-                  return (
-                    <RouteOptionCard
-                      key={option.index}
-                      option={option}
-                      color={ROUTE_COLORS[arrayIndex] || '#6b7280'}
-                      isSelected={selectedRouteIndex === arrayIndex}
-                      onPress={() => setSelectedRouteIndex(arrayIndex)}
-                      displayLabel={getRouteLabel(option, routeOptions, recommendedOption)}
-                      comparisonText={formatComparisonSentence(option, recommendedOption)}
-                    />
-                  );
-                })}
-              </ScrollView>
-
-              {/* Sticky navigation button — always visible regardless of scroll position,
-                  functional for whichever route is currently selected (default: the
-                  recommended one). Never silently sends the customer along a different
-                  route: the small gray caption below stays visible for every non-primary
-                  selection, and the label always names the actual selected route rather
-                  than implying a universal guarantee. */}
-              {selectedOption && (
-                <TouchableOpacity
-                  style={styles.compareUseRouteBtn}
-                  onPress={() => openInMapsForRoute(selectedOption)}
-                >
-                  <Ionicons name="navigate" size={18} color="#fff" />
-                  <Text style={styles.compareUseRouteBtnText}>
-                    {getNavigationButtonLabel(selectedOption, routeOptions, recommendedOption)}
-                  </Text>
-                </TouchableOpacity>
-              )}
-              {selectedRouteIndex !== 0 && (
-                <Text style={styles.compareCaveatText}>
-                  Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
-                </Text>
-              )}
+                ))}
+              </View>
             </View>
           </View>
         </Modal>
@@ -938,8 +856,10 @@ export default function RouteScreen() {
         </Modal>
       )}
 
-      {/* Reroute Warning */}
-      {routeData.reroute_recommended && (
+      {/* Reroute Warning — iOS only. On Android this is superseded by the Recommended Route
+          section above, which covers both the "safer alternate found" and "no safer
+          alternate" cases with a route-specific Navigate action; iOS is unchanged. */}
+      {Platform.OS !== 'android' && routeData.reroute_recommended && (
         <TouchableOpacity style={styles.rerouteWarning} onPress={openInMaps}>
           <View style={styles.rerouteIcon}>
             <Ionicons name="warning" size={24} color="#fff" />
@@ -1032,7 +952,91 @@ export default function RouteScreen() {
 
       {/* Content */}
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        
+
+        {/* Recommended Route — Android only, shown first regardless of active tab, so the
+            driver never has to open a separate view to see which route RouteCast recommends.
+            There is only ever ONE selected-route state (selectedRouteIndex) and ONE Navigate
+            button in the whole feature — "View Route Map" below reads/writes this same state.
+            Lives inside this ScrollView (not the fixed header area above) so an expanded
+            "See Other Options" list can never push the tabs/content off-screen. */}
+        {Platform.OS === 'android' && routeOptions.length > 0 && (
+          <View style={styles.recommendedSection}>
+            <View style={styles.compareStatusBanner}>
+              <Ionicons
+                name={routeData.weather_reroute ? (comparisonOutcomeVisual.icon as any) : 'help-circle-outline'}
+                size={16}
+                color={routeData.weather_reroute ? comparisonOutcomeVisual.color : '#a1a1aa'}
+              />
+              <Text
+                style={styles.compareStatusText}
+                accessibilityLabel={routeData.weather_reroute ? comparisonOutcomeVisual.accessibilityLabel : undefined}
+              >
+                {comparisonStatusMessage}
+              </Text>
+            </View>
+
+            {routeData.weather_reroute && (
+              <>
+                <Text style={styles.compareDisclaimerText}>
+                  This is a calculated weather-exposure score, not an overall road-safety guarantee.
+                </Text>
+                <Text style={styles.compareDisclaimerText}>
+                  Risk reflects hazard severity, duration, timing, and roadway exposure — not simply the number of alerts.
+                </Text>
+              </>
+            )}
+
+            {recommendedOption && (
+              <RouteOptionCard
+                key={recommendedOption.index}
+                option={recommendedOption}
+                color={ROUTE_COLORS[routeOptions.indexOf(recommendedOption)] || '#6b7280'}
+                isSelected={selectedRouteIndex === routeOptions.indexOf(recommendedOption)}
+                onPress={() => setSelectedRouteIndex(routeOptions.indexOf(recommendedOption))}
+                displayLabel={getRouteLabel(recommendedOption, routeOptions, recommendedOption)}
+                prominent
+              />
+            )}
+
+            {otherOptions.length > 0 && (
+              <TouchableOpacity
+                style={styles.seeOtherOptionsRow}
+                onPress={() => setOtherOptionsExpanded((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: otherOptionsExpanded }}
+              >
+                <Text style={styles.seeOtherOptionsText}>
+                  See Other Options ({otherOptions.length})
+                </Text>
+                <Ionicons name={otherOptionsExpanded ? 'chevron-up' : 'chevron-down'} size={18} color="#60a5fa" />
+              </TouchableOpacity>
+            )}
+
+            {otherOptionsExpanded && otherOptions.map((option) => {
+              const arrayIndex = routeOptions.indexOf(option);
+              return (
+                <RouteOptionCard
+                  key={option.index}
+                  option={option}
+                  color={ROUTE_COLORS[arrayIndex] || '#6b7280'}
+                  isSelected={selectedRouteIndex === arrayIndex}
+                  onPress={() => setSelectedRouteIndex(arrayIndex)}
+                  displayLabel={getRouteLabel(option, routeOptions, recommendedOption)}
+                  comparisonText={formatComparisonSentence(option, recommendedOption)}
+                />
+              );
+            })}
+
+            {hasAlternates && (
+              <TouchableOpacity style={styles.viewRouteMapBtn} onPress={() => setShowCompareRoutes(true)}>
+                <Ionicons name="map-outline" size={16} color="#60a5fa" />
+                <Text style={styles.viewRouteMapBtnText}>View Route Map</Text>
+                <Ionicons name="chevron-forward" size={16} color="#60a5fa" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {/* Road Conditions Tab */}
         {activeTab === 'conditions' && (
           <View style={styles.conditionsTab}>
@@ -1237,15 +1241,34 @@ export default function RouteScreen() {
                 <View style={styles.bottomPadding} />
       </ScrollView>
 
-      {/* Bottom Action Bar */}
+      {/* Bottom Action Bar — the ONE persistent, always-visible navigation control in the
+          whole screen. On Android (with Compare Routes data available), the middle button
+          reads/launches whichever route is currently selected (the recommendation by
+          default, or whatever the driver deliberately picked) via the exact same
+          openInMapsForRoute/getNavigationButtonLabel logic used above — this is a deliberate
+          merge, not a second button, so Android never shows two navigate controls. iOS (and
+          Android with no Compare Routes data at all) keeps the original, unchanged
+          "Start Navigation" behavior for the primary route. */}
+      {Platform.OS === 'android' && selectedOption && selectedRouteIndex !== 0 && (
+        <Text style={styles.compareCaveatText}>
+          Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
+        </Text>
+      )}
       <View style={styles.actionBar}>
         <TouchableOpacity style={styles.actionBtn} onPress={shareRoute}>
           <Ionicons name="share-outline" size={22} color="#fff" />
           <Text style={styles.actionText}>Share</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.navBtn} onPress={openInMaps}>
+        <TouchableOpacity
+          style={styles.navBtn}
+          onPress={() => (Platform.OS === 'android' && selectedOption ? openInMapsForRoute(selectedOption) : openInMaps())}
+        >
           <Ionicons name="navigate" size={24} color="#fff" />
-          <Text style={styles.navText}>Start Navigation</Text>
+          <Text style={styles.navText}>
+            {Platform.OS === 'android' && selectedOption
+              ? getNavigationButtonLabel(selectedOption, routeOptions, recommendedOption)
+              : 'Start Navigation'}
+          </Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.actionBtn} onPress={speakSummary}>
           <Ionicons name={isSpeaking ? "stop" : "volume-high"} size={22} color="#fff" />
@@ -2010,33 +2033,25 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   // Compare Routes styles
-  compareRoutesBtn: {
+  recommendedSection: {
+    marginTop: 10,
+  },
+  viewRouteMapBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#1e3a5f',
     marginHorizontal: 16,
-    marginTop: 10,
+    marginTop: 4,
+    marginBottom: 4,
     paddingVertical: 10,
     borderRadius: 10,
     gap: 8,
   },
-  compareRoutesBtnText: {
+  viewRouteMapBtnText: {
     color: '#60a5fa',
     fontSize: 13,
     fontWeight: '700',
-  },
-  noAlternativesBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 16,
-    marginTop: 10,
-  },
-  noAlternativesText: {
-    color: '#a1a1aa',
-    fontSize: 13,
-    flexShrink: 1,
   },
   seeOtherOptionsRow: {
     flexDirection: 'row',
@@ -2052,11 +2067,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  compareMapWrap: {
-    height: '40%',
-  },
-  compareCardsScroll: {
+  compareMapWrapFull: {
     flex: 1,
+  },
+  routePillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    backgroundColor: '#27272a',
+  },
+  routePillButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  routePillButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 15,
   },
   compareStatusBanner: {
     flexDirection: 'row',
@@ -2084,24 +2118,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
     marginHorizontal: 24,
-    marginBottom: 12,
-  },
-  compareUseRouteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#2563eb',
-    marginHorizontal: 16,
-    marginTop: 16,
-    marginBottom: 4,
-    paddingVertical: 14,
-    borderRadius: 12,
-    gap: 8,
-  },
-  compareUseRouteBtnText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '700',
+    paddingTop: 8,
+    paddingBottom: 4,
+    backgroundColor: '#18181b',
   },
   // Chat styles
   chatFab: {

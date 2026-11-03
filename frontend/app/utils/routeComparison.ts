@@ -291,12 +291,14 @@ export function getRouteExposureMiles(risk: RouteWeatherRisk | null | undefined)
   return getAllRelevantAdvisories(risk).reduce((sum, h) => sum + (h.exposure_miles || 0), 0);
 }
 
-/** Label for the single, always-visible sticky navigation button, matching whichever route
- * is currently selected — e.g. "Navigate with Safest Route" / "Navigate with Fastest Route" /
- * "Navigate with Current Route". Reuses getRouteLabel so the button text is never out of sync
- * with the label already shown on the selected card. */
+/** Label for the single, always-visible navigation button. Deliberately just two states,
+ * independent of which specific route-type label a card shows — "Recommended" when the
+ * driver is navigating whatever RouteCast actually recommends, "Selected" the moment they've
+ * deliberately chosen anything else, so the button text itself never implies a universal
+ * guarantee for a route the driver picked themselves. */
 export function getNavigationButtonLabel(selected: RouteOption, allOptions: RouteOption[], recommended: RouteOption | null): string {
-  return `Navigate with ${getRouteLabel(selected, allOptions, recommended)}`;
+  if (recommended && selected.index === recommended.index) return 'Navigate Recommended Route';
+  return 'Navigate Selected Route';
 }
 
 export function formatAddedDistance(miles: number | null): string {

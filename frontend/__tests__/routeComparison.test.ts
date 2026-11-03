@@ -703,12 +703,21 @@ describe('getRouteHazardPolygons', () => {
 });
 
 describe('getNavigationButtonLabel', () => {
-  it('matches the selected route\'s computed label', () => {
+  it('reads "Navigate Recommended Route" when the selected option is the recommendation', () => {
     const options = buildRouteOptions(baseRoute);
     const recommended = options[0];
-    expect(getNavigationButtonLabel(options[0], options, recommended)).toBe('Navigate with Current Route');
-    expect(getNavigationButtonLabel(options[1], options, recommended))
-      .toBe(`Navigate with ${getRouteLabel(options[1], options, recommended)}`);
+    expect(getNavigationButtonLabel(options[0], options, recommended)).toBe('Navigate Recommended Route');
+  });
+
+  it('reads "Navigate Selected Route" the moment the driver picks anything else', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = options[0];
+    expect(getNavigationButtonLabel(options[1], options, recommended)).toBe('Navigate Selected Route');
+  });
+
+  it('reads "Navigate Selected Route" when there is no recommendation at all', () => {
+    const options = buildRouteOptions(baseRoute);
+    expect(getNavigationButtonLabel(options[0], options, null)).toBe('Navigate Selected Route');
   });
 });
 
