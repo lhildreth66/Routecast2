@@ -24,15 +24,11 @@ import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import {
   buildRouteOptions,
-  getComparisonStatusMessage,
-  getComparisonOutcomeVisual,
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
   getMapsAvoidParam,
   getRecommendedOption,
-  getOtherOptions,
   getRouteLabel,
-  formatComparisonSentence,
   getNavigationButtonLabel,
   decodePolyline,
   ROUTE_COLORS,
@@ -41,7 +37,7 @@ import {
   WeatherRerouteAssessment,
 } from './utils/routeComparison';
 import RouteComparisonMap from './components/RouteComparisonMap';
-import RouteOptionCard from './components/RouteOptionCard';
+import RecommendedRouteSection from './components/RecommendedRouteSection';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -463,27 +459,14 @@ export default function RouteScreen() {
   // Compare Routes (Android-only; route.tsx's existing screen/state is otherwise untouched)
   const [showCompareRoutes, setShowCompareRoutes] = useState(false);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
-  const [otherOptionsExpanded, setOtherOptionsExpanded] = useState(false);
   const routeOptions: RouteOption[] = useMemo(
     () => (routeData ? buildRouteOptions(routeData) : []),
     [routeData]
   );
   const hasAlternates = routeOptions.length > 1;
-  const comparisonStatusMessage = useMemo(
-    () => getComparisonStatusMessage(routeData?.weather_reroute),
-    [routeData?.weather_reroute]
-  );
-  const comparisonOutcomeVisual = useMemo(
-    () => getComparisonOutcomeVisual(routeData?.weather_reroute?.comparison_outcome),
-    [routeData?.weather_reroute?.comparison_outcome]
-  );
   const recommendedOption = useMemo(
     () => getRecommendedOption(routeOptions, routeData?.weather_reroute),
     [routeOptions, routeData?.weather_reroute]
-  );
-  const otherOptions = useMemo(
-    () => getOtherOptions(routeOptions, recommendedOption),
-    [routeOptions, recommendedOption]
   );
   const selectedOption = routeOptions[selectedRouteIndex] ?? recommendedOption;
 
@@ -954,87 +937,18 @@ export default function RouteScreen() {
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
 
         {/* Recommended Route — Android only, shown first regardless of active tab, so the
-            driver never has to open a separate view to see which route RouteCast recommends.
-            There is only ever ONE selected-route state (selectedRouteIndex) and ONE Navigate
-            button in the whole feature — "View Route Map" below reads/writes this same state.
-            Lives inside this ScrollView (not the fixed header area above) so an expanded
-            "See Other Options" list can never push the tabs/content off-screen. */}
-        {Platform.OS === 'android' && routeOptions.length > 0 && (
-          <View style={styles.recommendedSection}>
-            <View style={styles.compareStatusBanner}>
-              <Ionicons
-                name={routeData.weather_reroute ? (comparisonOutcomeVisual.icon as any) : 'help-circle-outline'}
-                size={16}
-                color={routeData.weather_reroute ? comparisonOutcomeVisual.color : '#a1a1aa'}
-              />
-              <Text
-                style={styles.compareStatusText}
-                accessibilityLabel={routeData.weather_reroute ? comparisonOutcomeVisual.accessibilityLabel : undefined}
-              >
-                {comparisonStatusMessage}
-              </Text>
-            </View>
-
-            {routeData.weather_reroute && (
-              <>
-                <Text style={styles.compareDisclaimerText}>
-                  This is a calculated weather-exposure score, not an overall road-safety guarantee.
-                </Text>
-                <Text style={styles.compareDisclaimerText}>
-                  Risk reflects hazard severity, duration, timing, and roadway exposure — not simply the number of alerts.
-                </Text>
-              </>
-            )}
-
-            {recommendedOption && (
-              <RouteOptionCard
-                key={recommendedOption.index}
-                option={recommendedOption}
-                color={ROUTE_COLORS[routeOptions.indexOf(recommendedOption)] || '#6b7280'}
-                isSelected={selectedRouteIndex === routeOptions.indexOf(recommendedOption)}
-                onPress={() => setSelectedRouteIndex(routeOptions.indexOf(recommendedOption))}
-                displayLabel={getRouteLabel(recommendedOption, routeOptions, recommendedOption)}
-                prominent
-              />
-            )}
-
-            {otherOptions.length > 0 && (
-              <TouchableOpacity
-                style={styles.seeOtherOptionsRow}
-                onPress={() => setOtherOptionsExpanded((prev) => !prev)}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: otherOptionsExpanded }}
-              >
-                <Text style={styles.seeOtherOptionsText}>
-                  See Other Options ({otherOptions.length})
-                </Text>
-                <Ionicons name={otherOptionsExpanded ? 'chevron-up' : 'chevron-down'} size={18} color="#60a5fa" />
-              </TouchableOpacity>
-            )}
-
-            {otherOptionsExpanded && otherOptions.map((option) => {
-              const arrayIndex = routeOptions.indexOf(option);
-              return (
-                <RouteOptionCard
-                  key={option.index}
-                  option={option}
-                  color={ROUTE_COLORS[arrayIndex] || '#6b7280'}
-                  isSelected={selectedRouteIndex === arrayIndex}
-                  onPress={() => setSelectedRouteIndex(arrayIndex)}
-                  displayLabel={getRouteLabel(option, routeOptions, recommendedOption)}
-                  comparisonText={formatComparisonSentence(option, recommendedOption)}
-                />
-              );
-            })}
-
-            {hasAlternates && (
-              <TouchableOpacity style={styles.viewRouteMapBtn} onPress={() => setShowCompareRoutes(true)}>
-                <Ionicons name="map-outline" size={16} color="#60a5fa" />
-                <Text style={styles.viewRouteMapBtnText}>View Route Map</Text>
-                <Ionicons name="chevron-forward" size={16} color="#60a5fa" />
-              </TouchableOpacity>
-            )}
-          </View>
+            driver sees ONE recommendation immediately, never a list of alternatives to
+            compare themselves. RecommendedRouteSection is a small, dependency-free component
+            (no advisory expand/collapse, no per-route-type labels) — the full comparison view
+            (map + all routes) is only ever reached via its "Advanced" link, never shown by
+            default. Lives inside this ScrollView so it can never push tabs/content off-screen. */}
+        {Platform.OS === 'android' && recommendedOption && (
+          <RecommendedRouteSection
+            recommended={recommendedOption}
+            weatherReroute={routeData.weather_reroute}
+            hasAlternates={hasAlternates}
+            onOpenAdvanced={() => setShowCompareRoutes(true)}
+          />
         )}
 
         {/* Road Conditions Tab */}
@@ -2036,40 +1950,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   // Compare Routes styles
-  recommendedSection: {
-    marginTop: 10,
-  },
-  viewRouteMapBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1e3a5f',
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 4,
-    paddingVertical: 10,
-    borderRadius: 10,
-    gap: 8,
-  },
-  viewRouteMapBtnText: {
-    color: '#60a5fa',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  seeOtherOptionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginHorizontal: 16,
-    marginVertical: 10,
-    paddingVertical: 8,
-  },
-  seeOtherOptionsText: {
-    color: '#60a5fa',
-    fontSize: 13,
-    fontWeight: '700',
-  },
   compareMapWrapFull: {
     flex: 1,
   },
@@ -2094,27 +1974,6 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '700',
     fontSize: 15,
-  },
-  compareStatusBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 16,
-    marginTop: 12,
-    marginBottom: 4,
-  },
-  compareStatusText: {
-    color: '#d4d4d8',
-    fontSize: 13,
-    fontWeight: '600',
-    flexShrink: 1,
-  },
-  compareDisclaimerText: {
-    color: '#a1a1aa',
-    fontSize: 11,
-    fontStyle: 'italic',
-    marginHorizontal: 16,
-    marginBottom: 8,
   },
   compareCaveatText: {
     color: '#a1a1aa',

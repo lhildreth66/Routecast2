@@ -208,17 +208,66 @@ export function getComparisonStatusMessage(weatherReroute: WeatherRerouteAssessm
   return weatherReroute.message || 'No safer alternate route found.';
 }
 
+/** True only when there is POSITIVE evidence this route is safe to recommend as a practical
+ * fallback — never the absence of evidence. Excludes: no risk evaluation at all (risk is
+ * null), an unevaluated/uncertain route, a vehicle restriction that was never actually
+ * checked, and a confirmed vehicle-restriction conflict. Mirrors the same eligibility bar the
+ * backend already applies to its own alternate-route candidates (select_weather_reroute), so
+ * the frontend fallback never recommends something the backend itself would have excluded. */
+function isEligibleForRecommendation(option: RouteOption): boolean {
+  const risk = option.risk;
+  if (!risk) return false;
+  if (risk.uncertain) return false;
+  if (risk.vehicle_restriction_checked === false) return false;
+  if (risk.vehicle_restriction_blocked) return false;
+  return true;
+}
+
 /** The single option to show prominently at the top: the backend-confirmed safer alternative
- * when one was actually found (comparison_outcome === 'lower_risk_found'), otherwise the
- * primary/current route itself — "no safer alternative found, continue with your route" is
- * itself the honest recommendation, never a fabricated "Safest" label on an unproven route. */
+ * when one was actually found (comparison_outcome === 'lower_risk_found'), otherwise whichever
+ * EVALUATED, ELIGIBLE route is genuinely quickest — never a blind assumption that the
+ * original/primary route is automatically best. Falls back to the primary route only when
+ * there is no evaluation data at all to reason from (weatherReroute absent, or nothing passed
+ * eligibility), which remains the honest default in that case. */
 export function getRecommendedOption(options: RouteOption[], weatherReroute: WeatherRerouteAssessment | null | undefined): RouteOption | null {
   if (options.length === 0) return null;
   if (weatherReroute?.comparison_outcome === 'lower_risk_found' && weatherReroute.recommended_route_index !== null) {
     const found = options.find((o) => o.index === weatherReroute.recommended_route_index);
     if (found) return found;
   }
+  if (weatherReroute) {
+    const eligible = options.filter(isEligibleForRecommendation);
+    if (eligible.length > 0) {
+      return eligible.reduce((a, b) => (b.durationMinutes < a.durationMinutes ? b : a), eligible[0]);
+    }
+  }
   return options.find((o) => o.index === 0) ?? options[0];
+}
+
+/** One concise, honest sentence explaining why this specific route is recommended — never
+ * claims a weather-exposure win that wasn't actually confirmed, and never dresses up an
+ * unevaluated/uncertain route as a confirmed safe choice. */
+export function getRecommendationReason(
+  recommended: RouteOption | null,
+  weatherReroute: WeatherRerouteAssessment | null | undefined,
+  hasAlternates: boolean
+): string {
+  if (!recommended) return '';
+  if (!weatherReroute) {
+    return hasAlternates
+      ? 'Weather-risk comparison is unavailable for this trip; showing the available route.'
+      : 'This is the only available route for this trip.';
+  }
+  if (recommended.risk?.uncertain) {
+    return 'Weather evaluation for this route could not be fully completed, so it is not confirmed safer — showing the most practical available route.';
+  }
+  if (weatherReroute.comparison_outcome === 'lower_risk_found' && weatherReroute.recommended_route_index === recommended.index) {
+    return 'This route has the lowest assessed weather exposure among the routes evaluated.';
+  }
+  if (!hasAlternates) {
+    return 'This is the only available route for this trip.';
+  }
+  return 'No alternate route showed a confirmed weather-risk improvement, so this is the quickest practical eligible route for this trip.';
 }
 
 /** Every option except whichever one is currently shown as "recommended" — these go in the

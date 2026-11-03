@@ -11,6 +11,7 @@ import {
   buildGoogleMapsDirectionsUrl,
   getMapsAvoidParam,
   getRecommendedOption,
+  getRecommendationReason,
   getOtherOptions,
   getRouteLabel,
   formatComparisonSentence,
@@ -461,6 +462,115 @@ describe('getRecommendedOption', () => {
 
   it('returns null when there are no options at all', () => {
     expect(getRecommendedOption([], null)).toBeNull();
+  });
+
+  // --- Eligibility-based fallback (never blindly assume the original route is best) ---
+
+  it('recommends a fully-evaluated, eligible, faster alternate instead of blindly defaulting to an uncertain primary route', () => {
+    const weatherReroute = makeAssessment({
+      comparison_outcome: 'no_lower_risk_found',
+      recommended_route_index: null,
+      routes: [
+        makeRisk({ route_index: 0, uncertain: true, uncertainty_reason: 'coverage gap' }),
+        makeRisk({ route_index: 1, uncertain: false, risk_score: 70 }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute: weatherReroute });
+    // alt1 (index 1) is fully evaluated and eligible; primary (index 0) is uncertain.
+    expect(getRecommendedOption(options, weatherReroute)?.index).toBe(1);
+  });
+
+  it('picks the quickest among multiple eligible alternates when the primary itself is ineligible', () => {
+    const weatherReroute = makeAssessment({
+      comparison_outcome: 'no_lower_risk_found',
+      routes: [
+        makeRisk({ route_index: 0, vehicle_restriction_blocked: true }),
+        makeRisk({ route_index: 1, risk_score: 70 }),
+        makeRisk({ route_index: 2, risk_score: 65 }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, weather_reroute: weatherReroute }); // alt1: 195min, alt2: 200min
+    expect(getRecommendedOption(options, weatherReroute)?.index).toBe(1); // alt1 is quicker than alt2
+  });
+
+  it('falls back to the primary route when every option is ineligible (nothing to safely recommend instead)', () => {
+    const weatherReroute = makeAssessment({
+      comparison_outcome: 'no_lower_risk_found',
+      routes: [
+        makeRisk({ route_index: 0, uncertain: true }),
+        makeRisk({ route_index: 1, uncertain: true }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute: weatherReroute });
+    expect(getRecommendedOption(options, weatherReroute)?.index).toBe(0);
+  });
+
+  it('never applies eligibility-based reasoning when there is no weather_reroute at all, regardless of any stray risk data', () => {
+    const options = buildRouteOptions(baseRoute);
+    expect(getRecommendedOption(options, null)?.index).toBe(0);
+    expect(getRecommendedOption(options, undefined)?.index).toBe(0);
+  });
+
+  it('treats a route whose vehicle-restriction status was never checked as ineligible, same as a confirmed block', () => {
+    const weatherReroute = makeAssessment({
+      comparison_outcome: 'no_lower_risk_found',
+      routes: [
+        makeRisk({ route_index: 0, vehicle_restriction_checked: false }),
+        makeRisk({ route_index: 1, vehicle_restriction_checked: true, vehicle_restriction_blocked: false, risk_score: 70 }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute: weatherReroute });
+    expect(getRecommendedOption(options, weatherReroute)?.index).toBe(1);
+  });
+});
+
+describe('getRecommendationReason', () => {
+  it('explains a confirmed lower weather-exposure recommendation', () => {
+    const options = buildRouteOptions(baseRoute);
+    const weatherReroute = makeAssessment({ comparison_outcome: 'lower_risk_found', recommended_route_index: 1 });
+    const recommended = getRecommendedOption(options, weatherReroute);
+    expect(getRecommendationReason(recommended, weatherReroute, true)).toBe(
+      'This route has the lowest assessed weather exposure among the routes evaluated.'
+    );
+  });
+
+  it('explains a "quickest practical eligible route" recommendation honestly, never claiming a safety win', () => {
+    const options = buildRouteOptions(baseRoute);
+    const weatherReroute = makeAssessment({ comparison_outcome: 'no_lower_risk_found', recommended_route_index: null });
+    const recommended = getRecommendedOption(options, weatherReroute);
+    const reason = getRecommendationReason(recommended, weatherReroute, true);
+    expect(reason).toBe('No alternate route showed a confirmed weather-risk improvement, so this is the quickest practical eligible route for this trip.');
+    expect(reason).not.toMatch(/lowest|safer|safest/i);
+  });
+
+  it('says this is the only available route when there are no alternatives at all', () => {
+    const options = buildRouteOptions({ route_geometry: 'g', total_distance_miles: 50, total_duration_minutes: 60 });
+    const recommended = getRecommendedOption(options, null);
+    expect(getRecommendationReason(recommended, null, false)).toBe('This is the only available route for this trip.');
+  });
+
+  it('is honest about an unavailable weather comparison, never implying a route was vetted', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = getRecommendedOption(options, null);
+    expect(getRecommendationReason(recommended, null, true)).toBe(
+      'Weather-risk comparison is unavailable for this trip; showing the available route.'
+    );
+  });
+
+  it('never dresses up an uncertain/unevaluated recommended route as confirmed safer', () => {
+    const weatherReroute = makeAssessment({
+      comparison_outcome: 'insufficient_evidence',
+      routes: [makeRisk({ route_index: 0, uncertain: true, uncertainty_reason: 'timed out' })],
+    });
+    const options = buildRouteOptions({ route_geometry: 'g', total_distance_miles: 50, total_duration_minutes: 60, weather_reroute: weatherReroute });
+    const recommended = getRecommendedOption(options, weatherReroute);
+    const reason = getRecommendationReason(recommended, weatherReroute, false);
+    expect(reason).toBe('Weather evaluation for this route could not be fully completed, so it is not confirmed safer — showing the most practical available route.');
+    expect(reason).not.toMatch(/lowest|safest/i);
+  });
+
+  it('returns an empty string when there is no recommendation to explain', () => {
+    expect(getRecommendationReason(null, null, false)).toBe('');
   });
 });
 
