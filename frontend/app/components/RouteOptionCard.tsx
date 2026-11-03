@@ -7,10 +7,12 @@ import {
   formatAddedDuration,
   getRiskLabelText,
   getRiskLabelColor,
-  getAllRelevantAdvisories,
+  getOnRouteAdvisories,
+  getZoneOnlyAdvisories,
   formatAdvisorySummary,
   formatAdvisoryDetailLine,
   getUncertaintyDisplayText,
+  getRouteExposureMiles,
   buildCardAccessibilityLabel,
 } from '../utils/routeComparison';
 
@@ -19,6 +21,15 @@ interface RouteOptionCardProps {
   color: string;
   isSelected: boolean;
   onPress: () => void;
+  /** Overrides option.label when provided (e.g. "Safest Route" / "Fastest Route" / "Balanced
+   * Route") — computed by the caller via getRouteLabel so every card and the sticky nav
+   * button always agree on the same wording. */
+  displayLabel?: string;
+  /** Larger, visually distinct styling for the one recommended route shown at the top. */
+  prominent?: boolean;
+  /** Plain-English delta vs. the recommended route, e.g. "28 minutes longer and 14 miles
+   * farther" — omitted entirely for the recommended card itself. */
+  comparisonText?: string;
 }
 
 function formatDuration(minutes: number): string {
@@ -28,14 +39,59 @@ function formatDuration(minutes: number): string {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
-export default function RouteOptionCard({ option, color, isSelected, onPress }: RouteOptionCardProps) {
+function AdvisoryGroup({
+  title,
+  advisories,
+  iconColor,
+}: {
+  title: string;
+  advisories: ReturnType<typeof getOnRouteAdvisories>;
+  iconColor: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (advisories.length === 0) return null;
+  return (
+    <View style={styles.advisoriesBlock}>
+      <TouchableOpacity
+        style={styles.advisoriesSummaryRow}
+        onPress={() => setExpanded((prev) => !prev)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`${title}: ${formatAdvisorySummary(advisories)}. ${expanded ? 'Hide' : 'Show'} details.`}
+      >
+        <Ionicons name="warning-outline" size={14} color={iconColor} />
+        <Text style={[styles.advisoriesSummaryText, { color: iconColor }]}>
+          {title}: {formatAdvisorySummary(advisories)}
+        </Text>
+        <Text style={styles.advisoriesToggleText}>{expanded ? 'Hide details' : 'View details'}</Text>
+      </TouchableOpacity>
+      {expanded && (
+        <View style={styles.advisoriesDetailList}>
+          {advisories.map((advisory) => (
+            <Text key={advisory.alert_id} style={styles.advisoriesDetailLine}>
+              • {formatAdvisoryDetailLine(advisory)}
+            </Text>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+export default function RouteOptionCard({ option, color, isSelected, onPress, displayLabel, prominent, comparisonText }: RouteOptionCardProps) {
   const { badge, risk } = option;
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
-  const advisories = getAllRelevantAdvisories(risk);
+  const onRouteAdvisories = getOnRouteAdvisories(risk);
+  const generalAreaAdvisories = getZoneOnlyAdvisories(risk);
+  const exposureMiles = getRouteExposureMiles(risk);
 
   return (
     <TouchableOpacity
-      style={[styles.card, isSelected && styles.cardSelected, { borderLeftColor: color }]}
+      style={[
+        styles.card,
+        isSelected && styles.cardSelected,
+        prominent && styles.cardProminent,
+        { borderLeftColor: color },
+      ]}
       onPress={onPress}
       activeOpacity={0.8}
       accessibilityRole="radio"
@@ -43,22 +99,24 @@ export default function RouteOptionCard({ option, color, isSelected, onPress }: 
       accessibilityLabel={buildCardAccessibilityLabel(option)}
     >
       <View style={styles.row}>
-        <View style={[styles.pill, { backgroundColor: color }]}>
+        <View style={[styles.pill, prominent && styles.pillProminent, { backgroundColor: color }]}>
           <Text style={styles.pillText}>{option.index + 1}</Text>
         </View>
         <View style={styles.info}>
-          <Text style={styles.label}>{option.label}</Text>
+          <Text style={[styles.label, prominent && styles.labelProminent]}>{displayLabel ?? option.label}</Text>
           <Text style={styles.stats}>
             {Math.round(option.distanceMiles)} mi · {formatDuration(option.durationMinutes)}
-            {option.addedDistanceMiles !== null && (
+            {option.addedDistanceMiles !== null && !comparisonText && (
               <Text style={styles.added}>
                 {'  ('}{formatAddedDistance(option.addedDistanceMiles)}{' / '}{formatAddedDuration(option.addedDurationMinutes)}{')'}
               </Text>
             )}
           </Text>
+          {comparisonText ? <Text style={styles.comparisonText}>{comparisonText}</Text> : null}
           {risk && (
             <Text style={[styles.riskLevel, { color: getRiskLabelColor(risk) }]}>
               {getRiskLabelText(risk)}
+              {exposureMiles > 0 ? ` · ${exposureMiles.toFixed(1)} mi in warning zones` : ''}
             </Text>
           )}
         </View>
@@ -88,30 +146,8 @@ export default function RouteOptionCard({ option, color, isSelected, onPress }: 
         </View>
       )}
 
-      {advisories.length > 0 && (
-        <View style={styles.advisoriesBlock}>
-          <TouchableOpacity
-            style={styles.advisoriesSummaryRow}
-            onPress={() => setDetailsExpanded((prev) => !prev)}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: detailsExpanded }}
-            accessibilityLabel={`${formatAdvisorySummary(advisories)}. ${detailsExpanded ? 'Hide' : 'Show'} details.`}
-          >
-            <Ionicons name="warning-outline" size={14} color="#eab308" />
-            <Text style={styles.advisoriesSummaryText}>{formatAdvisorySummary(advisories)}</Text>
-            <Text style={styles.advisoriesToggleText}>{detailsExpanded ? 'Hide details' : 'View details'}</Text>
-          </TouchableOpacity>
-          {detailsExpanded && (
-            <View style={styles.advisoriesDetailList}>
-              {advisories.map((advisory) => (
-                <Text key={advisory.alert_id} style={styles.advisoriesDetailLine}>
-                  • {formatAdvisoryDetailLine(advisory)}
-                </Text>
-              ))}
-            </View>
-          )}
-        </View>
-      )}
+      <AdvisoryGroup title="On Your Route" advisories={onRouteAdvisories} iconColor="#eab308" />
+      <AdvisoryGroup title="General Alerts in Your Area" advisories={generalAreaAdvisories} iconColor="#a1a1aa" />
     </TouchableOpacity>
   );
 }
@@ -128,6 +164,12 @@ const styles = StyleSheet.create({
   cardSelected: {
     backgroundColor: '#323238',
   },
+  cardProminent: {
+    padding: 16,
+    borderLeftWidth: 6,
+    borderWidth: 1,
+    borderColor: '#3f3f46',
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -139,6 +181,11 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  pillProminent: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
   },
   pillText: {
     color: '#fff',
@@ -153,6 +200,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  labelProminent: {
+    fontSize: 18,
+  },
   stats: {
     color: '#d4d4d8',
     fontSize: 12,
@@ -161,6 +211,11 @@ const styles = StyleSheet.create({
   added: {
     color: '#a1a1aa',
     fontSize: 12,
+  },
+  comparisonText: {
+    color: '#a1a1aa',
+    fontSize: 12,
+    marginTop: 2,
   },
   riskLevel: {
     fontSize: 12,
@@ -197,7 +252,6 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   advisoriesSummaryText: {
-    color: '#eab308',
     fontSize: 12,
     fontWeight: '600',
     flexShrink: 1,
@@ -219,3 +273,4 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
 });
+

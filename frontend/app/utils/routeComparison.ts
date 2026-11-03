@@ -141,6 +141,16 @@ export function buildRouteOptions(data: RouteWeatherResponseLike): RouteOption[]
     const altIndex = safeNumber(alt.index, options.length);
     const distanceMiles = safeNumber(alt.distance_miles);
     const durationMinutes = safeNumber(alt.duration_minutes);
+    // Defensive dedup: the backend already filters for genuinely-different Mapbox geometries,
+    // but skip an alternate that's still a near-identical duplicate (same distance AND duration,
+    // within a small tolerance) of another ALTERNATE already included — compared only against
+    // other alternates, never the primary, so routes legitimately matching the primary's
+    // distance/duration (or both falling back to 0 on malformed data) are never mistaken for
+    // duplicates of each other.
+    const isNearDuplicate = options.some(
+      (o) => o.index !== 0 && Math.abs(o.distanceMiles - distanceMiles) < 1 && Math.abs(o.durationMinutes - durationMinutes) < 1
+    );
+    if (isNearDuplicate) continue;
     const risk = findRisk(data?.weather_reroute, altIndex);
     options.push({
       index: altIndex,
@@ -163,6 +173,78 @@ export function buildRouteOptions(data: RouteWeatherResponseLike): RouteOption[]
 export function getComparisonStatusMessage(weatherReroute: WeatherRerouteAssessment | null | undefined): string {
   if (!weatherReroute) return 'Weather-risk comparison unavailable.';
   return weatherReroute.message || 'No safer alternate route found.';
+}
+
+/** The single option to show prominently at the top: the backend-confirmed safer alternative
+ * when one was actually found (comparison_outcome === 'lower_risk_found'), otherwise the
+ * primary/current route itself — "no safer alternative found, continue with your route" is
+ * itself the honest recommendation, never a fabricated "Safest" label on an unproven route. */
+export function getRecommendedOption(options: RouteOption[], weatherReroute: WeatherRerouteAssessment | null | undefined): RouteOption | null {
+  if (options.length === 0) return null;
+  if (weatherReroute?.comparison_outcome === 'lower_risk_found' && weatherReroute.recommended_route_index !== null) {
+    const found = options.find((o) => o.index === weatherReroute.recommended_route_index);
+    if (found) return found;
+  }
+  return options.find((o) => o.index === 0) ?? options[0];
+}
+
+/** Every option except whichever one is currently shown as "recommended" — these go in the
+ * collapsed "See Other Options" section. */
+export function getOtherOptions(options: RouteOption[], recommended: RouteOption | null): RouteOption[] {
+  if (!recommended) return options;
+  return options.filter((o) => o.index !== recommended.index);
+}
+
+/** Meaningful label for a route card. Never calls anything "Safest" unless it is actually the
+ * backend-confirmed recommendation — a non-recommended alternate is labeled by what's
+ * objectively true about it (fastest among the rest, restricted, uncertain, or a balanced
+ * middle option) rather than reusing a safety claim that wasn't established for it. */
+export function getRouteLabel(option: RouteOption, allOptions: RouteOption[], recommended: RouteOption | null): string {
+  if (recommended && option.index === recommended.index) {
+    return option.index === 0 ? 'Current Route' : 'Safest Route';
+  }
+  if (option.index === 0) return 'Current Route';
+  // Disqualifying/uncertain conditions take priority over "Fastest" — a restricted or
+  // unevaluated route must never be labeled as though speed were its defining trait.
+  if (option.badge.kind === 'restricted') return 'Restricted Route';
+  if (option.badge.kind === 'uncertain') return 'Uncertain Route';
+  const others = allOptions.filter((o) => !recommended || o.index !== recommended.index);
+  const fastest = others.reduce((a, b) => (b.durationMinutes < a.durationMinutes ? b : a), others[0]);
+  if (fastest && option.index === fastest.index) return 'Fastest Route';
+  return 'Balanced Route';
+}
+
+/** Plain-English comparison vs. the recommended option, e.g. "28 minutes longer and 14 miles
+ * farther" — reuses the same added-distance/duration numbers already computed relative to the
+ * primary route when comparing against the primary, or computes fresh deltas otherwise. */
+export function formatComparisonSentence(option: RouteOption, recommended: RouteOption | null): string {
+  if (!recommended || option.index === recommended.index) return '';
+  const durDiff = Math.round(option.durationMinutes - recommended.durationMinutes);
+  const distDiff = Math.round(option.distanceMiles - recommended.distanceMiles);
+
+  const durPart = durDiff === 0
+    ? 'the same time'
+    : `${Math.abs(durDiff)} minute${Math.abs(durDiff) === 1 ? '' : 's'} ${durDiff > 0 ? 'longer' : 'shorter'}`;
+  const distPart = distDiff === 0
+    ? 'the same distance'
+    : `${Math.abs(distDiff)} mile${Math.abs(distDiff) === 1 ? '' : 's'} ${distDiff > 0 ? 'farther' : 'shorter'}`;
+
+  return `${durPart} and ${distPart}`;
+}
+
+/** Total miles of real, measured exposure to relevant hazards (not a bare alert count) — sums
+ * exposure_miles across every temporally-relevant hazard, including 0 for zone-only/unconfirmed
+ * ones (never fabricated). */
+export function getRouteExposureMiles(risk: RouteWeatherRisk | null | undefined): number {
+  return getAllRelevantAdvisories(risk).reduce((sum, h) => sum + (h.exposure_miles || 0), 0);
+}
+
+/** Label for the single, always-visible sticky navigation button, matching whichever route
+ * is currently selected — e.g. "Navigate with Safest Route" / "Navigate with Fastest Route" /
+ * "Navigate with Current Route". Reuses getRouteLabel so the button text is never out of sync
+ * with the label already shown on the selected card. */
+export function getNavigationButtonLabel(selected: RouteOption, allOptions: RouteOption[], recommended: RouteOption | null): string {
+  return `Navigate with ${getRouteLabel(selected, allOptions, recommended)}`;
 }
 
 export function formatAddedDistance(miles: number | null): string {
@@ -344,6 +426,15 @@ export function getAllRelevantAdvisories(risk: RouteWeatherRisk | null | undefin
  * because they can't contribute a precise number to the score. */
 export function getZoneOnlyAdvisories(risk: RouteWeatherRisk | null | undefined): HazardExposure[] {
   return getAllRelevantAdvisories(risk).filter((h) => h.exposure_method === 'zone_only_uncertain');
+}
+
+/** Advisories confirmed to actually intersect this specific route's path ("On Your Route") —
+ * distinct from getZoneOnlyAdvisories ("General Alerts in Your Area": real, active alerts for
+ * the region that couldn't be confirmed against this exact road). Neither list is ever hidden
+ * or merged silently into the other \u2014 a warning-zone overlap is never presented as a confirmed
+ * on-road hazard. */
+export function getOnRouteAdvisories(risk: RouteWeatherRisk | null | undefined): HazardExposure[] {
+  return getAllRelevantAdvisories(risk).filter((h) => h.exposure_method === 'polygon_intersection');
 }
 
 /** One-line compact summary for a card's advisory count — names the single advisory directly

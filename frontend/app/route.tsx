@@ -29,6 +29,11 @@ import {
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
   getMapsAvoidParam,
+  getRecommendedOption,
+  getOtherOptions,
+  getRouteLabel,
+  formatComparisonSentence,
+  getNavigationButtonLabel,
   decodePolyline,
   ROUTE_COLORS,
   RouteOption,
@@ -458,6 +463,7 @@ export default function RouteScreen() {
   // Compare Routes (Android-only; route.tsx's existing screen/state is otherwise untouched)
   const [showCompareRoutes, setShowCompareRoutes] = useState(false);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const [otherOptionsExpanded, setOtherOptionsExpanded] = useState(false);
   const routeOptions: RouteOption[] = useMemo(
     () => (routeData ? buildRouteOptions(routeData) : []),
     [routeData]
@@ -471,6 +477,15 @@ export default function RouteScreen() {
     () => getComparisonOutcomeVisual(routeData?.weather_reroute?.comparison_outcome),
     [routeData?.weather_reroute?.comparison_outcome]
   );
+  const recommendedOption = useMemo(
+    () => getRecommendedOption(routeOptions, routeData?.weather_reroute),
+    [routeOptions, routeData?.weather_reroute]
+  );
+  const otherOptions = useMemo(
+    () => getOtherOptions(routeOptions, recommendedOption),
+    [routeOptions, recommendedOption]
+  );
+  const selectedOption = routeOptions[selectedRouteIndex] ?? recommendedOption;
 
 
   useEffect(() => {
@@ -733,8 +748,10 @@ export default function RouteScreen() {
         </View>
       </View>
 
-      {/* Compare Routes entry point — Android only, and only when alternates exist.
-          Does not alter the existing "Reroute Recommended" banner or any field above. */}
+      {/* Compare Routes entry point — Android only. When there are no viable alternatives,
+          say so honestly instead of hiding the feature silently; normal navigation of the
+          current route (the primary "Start Navigation" button elsewhere on this screen) is
+          completely unaffected either way. */}
       {Platform.OS === 'android' && hasAlternates && (
         <TouchableOpacity style={styles.compareRoutesBtn} onPress={() => { setSelectedRouteIndex(0); setShowCompareRoutes(true); }}>
           <Ionicons name="git-compare-outline" size={18} color="#60a5fa" />
@@ -743,6 +760,12 @@ export default function RouteScreen() {
           </Text>
           <Ionicons name="chevron-forward" size={16} color="#60a5fa" />
         </TouchableOpacity>
+      )}
+      {Platform.OS === 'android' && !hasAlternates && routeData.weather_reroute && (
+        <View style={styles.noAlternativesBox}>
+          <Ionicons name="checkmark-circle-outline" size={16} color="#a1a1aa" />
+          <Text style={styles.noAlternativesText}>No lower-risk alternate route was found for this trip.</Text>
+        </View>
       )}
 
       {/* Compare Routes Modal — Android only. Purely a preview: selecting a route here
@@ -763,7 +786,11 @@ export default function RouteScreen() {
               </View>
 
               <View style={styles.compareMapWrap}>
-                <RouteComparisonMap routes={routeOptions} selectedIndex={selectedRouteIndex} />
+                <RouteComparisonMap
+                  routes={routeOptions}
+                  selectedIndex={selectedRouteIndex}
+                  onSelectRoute={(idx) => setSelectedRouteIndex(idx)}
+                />
               </View>
 
               <ScrollView style={styles.compareCardsScroll}>
@@ -792,15 +819,46 @@ export default function RouteScreen() {
                   </>
                 )}
 
-                {routeOptions.map((option, i) => (
+                {recommendedOption && (
                   <RouteOptionCard
-                    key={option.index}
-                    option={option}
-                    color={ROUTE_COLORS[i] || '#6b7280'}
-                    isSelected={selectedRouteIndex === i}
-                    onPress={() => setSelectedRouteIndex(i)}
+                    key={recommendedOption.index}
+                    option={recommendedOption}
+                    color={ROUTE_COLORS[routeOptions.indexOf(recommendedOption)] || '#6b7280'}
+                    isSelected={selectedRouteIndex === routeOptions.indexOf(recommendedOption)}
+                    onPress={() => setSelectedRouteIndex(routeOptions.indexOf(recommendedOption))}
+                    displayLabel={getRouteLabel(recommendedOption, routeOptions, recommendedOption)}
+                    prominent
                   />
-                ))}
+                )}
+
+                {otherOptions.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.seeOtherOptionsRow}
+                    onPress={() => setOtherOptionsExpanded((prev) => !prev)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: otherOptionsExpanded }}
+                  >
+                    <Text style={styles.seeOtherOptionsText}>
+                      See Other Options ({otherOptions.length})
+                    </Text>
+                    <Ionicons name={otherOptionsExpanded ? 'chevron-up' : 'chevron-down'} size={18} color="#60a5fa" />
+                  </TouchableOpacity>
+                )}
+
+                {otherOptionsExpanded && otherOptions.map((option) => {
+                  const arrayIndex = routeOptions.indexOf(option);
+                  return (
+                    <RouteOptionCard
+                      key={option.index}
+                      option={option}
+                      color={ROUTE_COLORS[arrayIndex] || '#6b7280'}
+                      isSelected={selectedRouteIndex === arrayIndex}
+                      onPress={() => setSelectedRouteIndex(arrayIndex)}
+                      displayLabel={getRouteLabel(option, routeOptions, recommendedOption)}
+                      comparisonText={formatComparisonSentence(option, recommendedOption)}
+                    />
+                  );
+                })}
 
                 {selectedRouteIndex !== 0 && (
                   <View style={styles.compareCaveatBox}>
@@ -810,15 +868,25 @@ export default function RouteScreen() {
                     </Text>
                   </View>
                 )}
+              </ScrollView>
 
+              {/* Sticky navigation button — always visible regardless of scroll position,
+                  functional for whichever route is currently selected (default: the
+                  recommended one). Never silently sends the customer along a different
+                  route: the disclaimer above (inside the scroll area) stays visible for
+                  every non-primary selection, and the label always names the actual
+                  selected route rather than implying a universal guarantee. */}
+              {selectedOption && (
                 <TouchableOpacity
                   style={styles.compareUseRouteBtn}
-                  onPress={() => openInMapsForRoute(routeOptions[selectedRouteIndex])}
+                  onPress={() => openInMapsForRoute(selectedOption)}
                 >
                   <Ionicons name="navigate" size={18} color="#fff" />
-                  <Text style={styles.compareUseRouteBtnText}>Use This Route's Directions</Text>
+                  <Text style={styles.compareUseRouteBtnText}>
+                    {getNavigationButtonLabel(selectedOption, routeOptions, recommendedOption)}
+                  </Text>
                 </TouchableOpacity>
-              </ScrollView>
+              )}
             </View>
           </View>
         </Modal>
@@ -1955,6 +2023,32 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   compareRoutesBtnText: {
+    color: '#60a5fa',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  noAlternativesBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 10,
+  },
+  noAlternativesText: {
+    color: '#a1a1aa',
+    fontSize: 13,
+    flexShrink: 1,
+  },
+  seeOtherOptionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginHorizontal: 16,
+    marginVertical: 10,
+    paddingVertical: 8,
+  },
+  seeOtherOptionsText: {
     color: '#60a5fa',
     fontSize: 13,
     fontWeight: '700',

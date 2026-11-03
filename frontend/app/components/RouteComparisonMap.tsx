@@ -11,9 +11,12 @@ export { generateRouteComparisonMapHtml };
 interface RouteComparisonMapProps {
   routes: RouteOption[];
   selectedIndex: number;
+  /** Fired when the user taps a route line (or its marker) directly on the map, so the
+   * matching card can be selected too — selection works in both directions. */
+  onSelectRoute?: (index: number) => void;
 }
 
-export default function RouteComparisonMap({ routes, selectedIndex }: RouteComparisonMapProps) {
+export default function RouteComparisonMap({ routes, selectedIndex, onSelectRoute }: RouteComparisonMapProps) {
   const webViewRef = useRef<WebView>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const html = React.useMemo(() => generateRouteComparisonMapHtml(routes, selectedIndex), [routes]);
@@ -56,6 +59,16 @@ export default function RouteComparisonMap({ routes, selectedIndex }: RouteCompa
       scalesPageToFit
       onError={() => setLoadFailed(true)}
       onHttpError={() => setLoadFailed(true)}
+      onMessage={(event) => {
+        try {
+          const data = JSON.parse(event.nativeEvent.data);
+          if (data?.type === 'selectRoute' && typeof data.index === 'number') {
+            onSelectRoute?.(data.index);
+          }
+        } catch {
+          // Ignore malformed/unexpected messages — never crash the screen over a tap.
+        }
+      }}
     />
   );
 }

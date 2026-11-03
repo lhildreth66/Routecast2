@@ -10,6 +10,13 @@ import {
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
   getMapsAvoidParam,
+  getRecommendedOption,
+  getOtherOptions,
+  getRouteLabel,
+  formatComparisonSentence,
+  getRouteExposureMiles,
+  getOnRouteAdvisories,
+  getNavigationButtonLabel,
   MAX_SHAPING_WAYPOINTS,
   ROUTE_COLORS,
   getComparisonOutcomeVisual,
@@ -405,6 +412,185 @@ describe('getMapsAvoidParam', () => {
   it('returns null for the primary route and any unrecognized method', () => {
     expect(getMapsAvoidParam('primary')).toBeNull();
     expect(getMapsAvoidParam('something_new')).toBeNull();
+  });
+});
+
+describe('getRecommendedOption', () => {
+  it('returns the backend-confirmed safer alternative when comparison_outcome is lower_risk_found', () => {
+    const options = buildRouteOptions(baseRoute);
+    const weatherReroute = makeAssessment({ comparison_outcome: 'lower_risk_found', recommended_route_index: 1 });
+    const recommended = getRecommendedOption(options, weatherReroute);
+    expect(recommended?.index).toBe(1);
+  });
+
+  it('falls back to the primary route when no safer alternative was found', () => {
+    const options = buildRouteOptions(baseRoute);
+    const weatherReroute = makeAssessment({ comparison_outcome: 'no_lower_risk_found', recommended_route_index: null });
+    const recommended = getRecommendedOption(options, weatherReroute);
+    expect(recommended?.index).toBe(0);
+  });
+
+  it('falls back to the primary route when weather_reroute is entirely absent (flag off)', () => {
+    const options = buildRouteOptions(baseRoute);
+    expect(getRecommendedOption(options, null)?.index).toBe(0);
+  });
+
+  it('never recommends a route the backend did not confirm, even if comparison_outcome is missing/unknown', () => {
+    const options = buildRouteOptions(baseRoute);
+    const weatherReroute = makeAssessment({ comparison_outcome: undefined, recommended_route_index: 1 });
+    expect(getRecommendedOption(options, weatherReroute)?.index).toBe(0);
+  });
+
+  it('returns null when there are no options at all', () => {
+    expect(getRecommendedOption([], null)).toBeNull();
+  });
+});
+
+describe('getOtherOptions', () => {
+  it('excludes only the recommended option, keeping every other one', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = options[0];
+    const others = getOtherOptions(options, recommended);
+    expect(others).toHaveLength(2);
+    expect(others.find((o) => o.index === recommended.index)).toBeUndefined();
+  });
+
+  it('returns every option unchanged when there is no recommended option', () => {
+    const options = buildRouteOptions(baseRoute);
+    expect(getOtherOptions(options, null)).toEqual(options);
+  });
+});
+
+describe('getRouteLabel', () => {
+  it('labels the primary route "Current Route" when it is the recommendation (no safer alternative found)', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = options[0];
+    expect(getRouteLabel(recommended, options, recommended)).toBe('Current Route');
+  });
+
+  it('labels a backend-confirmed safer alternative "Safest Route", never for an unconfirmed one', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = options[1];
+    expect(getRouteLabel(recommended, options, recommended)).toBe('Safest Route');
+  });
+
+  it('labels the quickest non-recommended option "Fastest Route"', () => {
+    const options = buildRouteOptions(baseRoute); // alt1: 195min, alt2: 200min
+    const recommended = options[0]; // primary, 180min
+    expect(getRouteLabel(options[1], options, recommended)).toBe('Fastest Route');
+  });
+
+  it('labels a restricted (bridge/height) alternative "Restricted Route"', () => {
+    const weatherReroute = makeAssessment({
+      routes: [
+        makeRisk({ route_index: 0, risk_score: 40 }),
+        makeRisk({ route_index: 1, risk_score: 95, vehicle_restriction_blocked: true }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute: weatherReroute });
+    const recommended = options[0];
+    expect(getRouteLabel(options[1], options, recommended)).toBe('Restricted Route');
+  });
+
+  it('labels a timed-out/uncertain alternative "Uncertain Route"', () => {
+    const weatherReroute = makeAssessment({
+      routes: [
+        makeRisk({ route_index: 0, risk_score: 40 }),
+        makeRisk({ route_index: 1, risk_score: 0, risk_level: 'unknown', uncertain: true, uncertainty_reason: 'timed out' }),
+      ],
+    });
+    const options = buildRouteOptions({ ...baseRoute, route_alternatives: baseRoute.route_alternatives!.slice(0, 1), weather_reroute: weatherReroute });
+    const recommended = options[0];
+    expect(getRouteLabel(options[1], options, recommended)).toBe('Uncertain Route');
+  });
+
+  it('falls back to "Balanced Route" for anything else', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = options[0];
+    expect(getRouteLabel(options[2], options, recommended)).toBe('Balanced Route'); // slower than alt1, not fastest/restricted/uncertain
+  });
+});
+
+describe('formatComparisonSentence', () => {
+  it('describes a slower, farther alternate in plain English', () => {
+    const recommended: RouteOption = { index: 0, label: 'Current Route', routeGeometry: 'g', distanceMiles: 100, durationMinutes: 120, addedDistanceMiles: null, addedDurationMinutes: null, risk: null, badge: { kind: 'none' }, generationMethod: 'primary' };
+    const option: RouteOption = { ...recommended, index: 1, distanceMiles: 114, durationMinutes: 148 };
+    expect(formatComparisonSentence(option, recommended)).toBe('28 minutes longer and 14 miles farther');
+  });
+
+  it('describes a faster, shorter alternate correctly', () => {
+    const recommended: RouteOption = { index: 0, label: '', routeGeometry: 'g', distanceMiles: 100, durationMinutes: 120, addedDistanceMiles: null, addedDurationMinutes: null, risk: null, badge: { kind: 'none' }, generationMethod: 'primary' };
+    const option: RouteOption = { ...recommended, index: 1, distanceMiles: 90, durationMinutes: 100 };
+    expect(formatComparisonSentence(option, recommended)).toBe('20 minutes shorter and 10 miles shorter');
+  });
+
+  it('returns an empty string when comparing the recommended option to itself', () => {
+    const recommended: RouteOption = { index: 0, label: '', routeGeometry: 'g', distanceMiles: 100, durationMinutes: 120, addedDistanceMiles: null, addedDurationMinutes: null, risk: null, badge: { kind: 'none' }, generationMethod: 'primary' };
+    expect(formatComparisonSentence(recommended, recommended)).toBe('');
+  });
+});
+
+describe('getRouteExposureMiles', () => {
+  it('sums exposure_miles across every relevant hazard', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        { alert_id: 'a', event: 'Flood Warning', severity: 'Severe', exposure_miles: 12.3, exposure_minutes: 10, exposure_method: 'polygon_intersection', entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1 },
+        { alert_id: 'b', event: 'Flood Watch', severity: 'Moderate', exposure_miles: 0, exposure_minutes: 0, exposure_method: 'zone_only_uncertain', entry_mile: null, temporally_relevant: true, shared_with_all_routes: false, weight: 1 },
+      ],
+    });
+    expect(getRouteExposureMiles(risk)).toBeCloseTo(12.3);
+  });
+
+  it('returns 0 when there is no risk data at all', () => {
+    expect(getRouteExposureMiles(null)).toBe(0);
+  });
+});
+
+describe('getOnRouteAdvisories', () => {
+  it('includes only polygon_intersection hazards, excluding zone-only ones', () => {
+    const risk = makeRisk({
+      hazard_exposures: [
+        { alert_id: 'a', event: 'Flood Warning', severity: 'Severe', exposure_miles: 5, exposure_minutes: 10, exposure_method: 'polygon_intersection', entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1 },
+        { alert_id: 'b', event: 'Flood Watch', severity: 'Moderate', exposure_miles: 0, exposure_minutes: 0, exposure_method: 'zone_only_uncertain', entry_mile: null, temporally_relevant: true, shared_with_all_routes: false, weight: 1 },
+      ],
+    });
+    const onRoute = getOnRouteAdvisories(risk);
+    expect(onRoute).toHaveLength(1);
+    expect(onRoute[0].alert_id).toBe('a');
+  });
+});
+
+describe('getNavigationButtonLabel', () => {
+  it('matches the selected route\'s computed label', () => {
+    const options = buildRouteOptions(baseRoute);
+    const recommended = options[0];
+    expect(getNavigationButtonLabel(options[0], options, recommended)).toBe('Navigate with Current Route');
+    expect(getNavigationButtonLabel(options[1], options, recommended)).toBe('Navigate with Fastest Route');
+  });
+});
+
+describe('buildRouteOptions dedup', () => {
+  it('skips an alternate that is a near-duplicate (same distance and duration) of another alternate', () => {
+    const options = buildRouteOptions({
+      ...baseRoute,
+      route_alternatives: [
+        { index: 1, route_geometry: 'alt1_geom', distance_miles: 182, duration_minutes: 195 },
+        { index: 2, route_geometry: 'alt2_geom', distance_miles: 182.2, duration_minutes: 195.3 }, // near-duplicate of alt1
+      ],
+    });
+    expect(options).toHaveLength(2); // primary + alt1 only, alt2 deduped
+  });
+
+  it('never dedupes a genuinely distinct alternate just because it happens to match the primary', () => {
+    const options = buildRouteOptions({
+      ...baseRoute,
+      total_distance_miles: 100,
+      total_duration_minutes: 100,
+      route_alternatives: [
+        { index: 1, route_geometry: 'alt1_geom', distance_miles: 100, duration_minutes: 100 }, // same stats as primary, different road
+      ],
+    });
+    expect(options).toHaveLength(2);
   });
 });
 

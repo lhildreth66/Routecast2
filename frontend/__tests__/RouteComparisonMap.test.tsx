@@ -37,6 +37,13 @@ describe('generateRouteComparisonMapHtml', () => {
     expect(html).toContain('window.__selectRoute');
   });
 
+  it('posts a selectRoute message back to React Native when a route line is tapped, so map taps can select the matching card', () => {
+    const html = generateRouteComparisonMapHtml(routes, 0, 5);
+    expect(html).toContain('ReactNativeWebView.postMessage');
+    expect(html).toContain("type: 'selectRoute'");
+    expect(html).toContain("line.on('click'");
+  });
+
   it('does not crash and renders a usable map when only the primary route is present', () => {
     const html = generateRouteComparisonMapHtml([makeOption(0, encoded)], 0, 5);
     expect(html).toContain('<div id="map">');

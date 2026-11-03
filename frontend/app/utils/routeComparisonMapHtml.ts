@@ -71,6 +71,16 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
             weight: isSelected ? 7 : 4,
             opacity: isSelected ? 1.0 : 0.55,
           }).addTo(map);
+          // Wider invisible line on top makes the route easier to tap without changing
+          // how the visible line looks — tapping either selects the same route.
+          var hitArea = L.polyline(r.coords, { color: '#000', opacity: 0, weight: 24 }).addTo(map);
+          var selectThisRoute = function () {
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'selectRoute', index: i }));
+            }
+          };
+          line.on('click', selectThisRoute);
+          hitArea.on('click', selectThisRoute);
           lines.push(line);
           r.coords.forEach(function (c) { bounds.push(c); });
 
@@ -82,7 +92,7 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
                 html: '<div class="route-pill" style="background:' + r.color + '">' + r.label + '</div>',
                 iconSize: [26, 26],
               })
-            }).addTo(map);
+            }).addTo(map).on('click', selectThisRoute);
           }
         });
 
