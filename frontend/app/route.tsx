@@ -1191,7 +1191,10 @@ export default function RouteScreen() {
         {/* Turn-by-Turn Directions Tab */}
         {activeTab === 'directions' && (
           <View style={styles.directionsTab}>
-            <TouchableOpacity style={styles.openMapsBtn} onPress={openInMaps}>
+            <TouchableOpacity
+              style={styles.openMapsBtn}
+              onPress={() => (Platform.OS === 'android' && selectedOption ? openInMapsForRoute(selectedOption) : openInMaps())}
+            >
               <Ionicons name="navigate" size={20} color="#fff" />
               <Text style={styles.openMapsText}>Open in Maps App</Text>
             </TouchableOpacity>

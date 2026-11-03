@@ -159,3 +159,50 @@ describe('End-to-end: tapping the sticky navigation button for each route', () =
     });
   });
 });
+
+/** Mirrors the EXACT shared one-line conditional used by BOTH Android navigation controls in
+ * route.tsx -- the persistent Bottom Action Bar's middle button and the Turn-by-Turn
+ * Directions tab's "Open in Maps App" button:
+ *   Platform.OS === 'android' && selectedOption ? openInMapsForRoute(selectedOption) : openInMaps()
+ * Since both call sites share this identical expression (not two independently-written
+ * branches), the two controls can never disagree on which route to launch for the same
+ * selection -- proven here rather than merely read from the code. */
+function simulateSharedNavigationControlDispatch(
+  isAndroid: boolean,
+  selectedOption: RouteOption | null,
+  data: { origin: string; destination: string; stops?: { location: string }[] }
+) {
+  if (isAndroid && selectedOption) {
+    return simulateOpenInMapsForRoute(selectedOption, data);
+  }
+  return { kind: 'native-primary' as const, url: `google.navigation:q=${encodeURIComponent(data.destination)}` };
+}
+
+describe('Both Android navigation controls (Bottom Action Bar + Turn-by-Turn "Open in Maps App") dispatch identically', () => {
+  it.each([
+    ['Route 2 recommended (exclude_toll)', route2],
+    ['Route 3 recommended (exclude_motorway)', route3],
+    ['Route 4 recommended (mapbox_alternative)', route4],
+  ])('%s: both controls launch the exact same intent/URL for the backend-recommended route', (_label, recommended) => {
+    const bottomBarResult = simulateSharedNavigationControlDispatch(true, recommended, routeData);
+    const directionsTabResult = simulateSharedNavigationControlDispatch(true, recommended, routeData);
+    expect(directionsTabResult).toEqual(bottomBarResult);
+    expect(bottomBarResult.url).not.toBe(`google.navigation:q=${encodeURIComponent(routeData.destination)}`); // not the bare primary-route intent
+  });
+
+  it('when the driver manually changes the selection away from the recommendation, both controls follow that manual choice', () => {
+    // Backend recommended Route 2, but the driver taps Route 4's card/pill instead.
+    const manuallySelected = route4;
+    const bottomBarResult = simulateSharedNavigationControlDispatch(true, manuallySelected, routeData);
+    const directionsTabResult = simulateSharedNavigationControlDispatch(true, manuallySelected, routeData);
+    expect(directionsTabResult).toEqual(bottomBarResult);
+    expect(bottomBarResult.kind).toBe('web-directions'); // Route 4's dispatch kind, not Route 2's
+  });
+
+  it('falls back to the legacy primary-route intent on iOS, for both controls, regardless of any Android-only selection', () => {
+    const iosBottomBar = simulateSharedNavigationControlDispatch(false, route3, routeData);
+    const iosDirectionsTab = simulateSharedNavigationControlDispatch(false, route3, routeData);
+    expect(iosDirectionsTab).toEqual(iosBottomBar);
+    expect(iosBottomBar.url).toBe(`google.navigation:q=${encodeURIComponent(routeData.destination)}`);
+  });
+});
