@@ -92,8 +92,8 @@ android {
         applicationId 'com.routecast.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 244
-        versionName "1.0.172"
+        versionCode 245
+        versionName "1.0.173"
     }
     signingConfigs {
         debug {
