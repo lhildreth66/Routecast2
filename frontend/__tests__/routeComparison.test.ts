@@ -4,9 +4,12 @@ import {
   formatAddedDistance,
   formatAddedDuration,
   getRiskLevelColor,
+  getRiskLabelText,
+  getRiskLabelColor,
   pickIntermediateWaypoints,
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
+  getMapsAvoidParam,
   MAX_SHAPING_WAYPOINTS,
   ROUTE_COLORS,
   getComparisonOutcomeVisual,
@@ -148,6 +151,24 @@ describe('buildRouteOptions', () => {
     });
   });
 
+  it('tags the primary route generationMethod as "primary" and alternates with their backend generation_method', () => {
+    const options = buildRouteOptions({
+      ...baseRoute,
+      route_alternatives: [
+        { index: 1, route_geometry: 'alt1_geom', distance_miles: 182, duration_minutes: 195, generation_method: 'exclude_toll' },
+        { index: 2, route_geometry: 'alt2_geom', distance_miles: 188, duration_minutes: 200, generation_method: 'exclude_motorway' },
+      ],
+    });
+    expect(options[0].generationMethod).toBe('primary');
+    expect(options[1].generationMethod).toBe('exclude_toll');
+    expect(options[2].generationMethod).toBe('exclude_motorway');
+  });
+
+  it('defaults an alternate\'s generationMethod to "mapbox_alternative" when the backend omits it', () => {
+    const options = buildRouteOptions(baseRoute); // baseRoute alternates have no generation_method field
+    expect(options[1].generationMethod).toBe('mapbox_alternative');
+  });
+
   it('badges the backend-recommended alternate as lower_risk with the correct point delta', () => {
     const weather_reroute = makeAssessment({
       recommended_route_index: 1,
@@ -262,6 +283,36 @@ describe('getRiskLevelColor', () => {
   });
 });
 
+describe('getRiskLabelText / getRiskLabelColor', () => {
+  it('shows the risk level and hazard count for a fully-evaluated route', () => {
+    const risk = makeRisk({ risk_level: 'low', hazard_count: 3, uncertain: false });
+    expect(getRiskLabelText(risk)).toBe('Risk: Low · 3 hazards');
+    expect(getRiskLabelColor(risk)).toBe('#22c55e');
+  });
+
+  it('omits the hazard count when there are none', () => {
+    const risk = makeRisk({ risk_level: 'low', hazard_count: 0, uncertain: false });
+    expect(getRiskLabelText(risk)).toBe('Risk: Low');
+  });
+
+  it('never shows "Extreme" for a timed-out/failed evaluation, regardless of the backend risk_level value', () => {
+    const risk = makeRisk({ risk_level: 'extreme', hazard_count: 0, uncertain: true, uncertainty_reason: 'Weather evaluation for this route timed out.' });
+    expect(getRiskLabelText(risk)).toBe('Risk: Unknown — evaluation unavailable');
+    expect(getRiskLabelText(risk)).not.toContain('Extreme');
+  });
+
+  it('uses the neutral gray color for an uncertain route, never the alarming red', () => {
+    const risk = makeRisk({ risk_level: 'extreme', uncertain: true });
+    expect(getRiskLabelColor(risk)).toBe('#6b7280');
+  });
+
+  it('also treats the new "unknown" sentinel risk_level correctly when not uncertain-flagged (defensive)', () => {
+    const risk = makeRisk({ risk_level: 'unknown', uncertain: false, hazard_count: 0 });
+    expect(getRiskLabelText(risk)).toBe('Risk: Unknown');
+    expect(getRiskLabelColor(risk)).toBe('#6b7280');
+  });
+});
+
 describe('pickIntermediateWaypoints', () => {
   it('returns no waypoints for a 2-point (origin/destination only) route', () => {
     expect(pickIntermediateWaypoints([[0, 0], [1, 1]])).toEqual([]);
@@ -335,6 +386,25 @@ describe('buildGoogleMapsDirectionsUrl', () => {
   it('preserves a required stop address alongside lat,lng shaping points, in order', () => {
     const url = buildGoogleMapsDirectionsUrl('A', 'B', ['123 Main St, Springfield', '1.5,2.5']);
     expect(url).toContain('waypoints=123+Main+St%2C+Springfield%7C1.5%2C2.5');
+  });
+});
+
+describe('getMapsAvoidParam', () => {
+  it('maps exclude_toll to the native "tolls" avoid parameter', () => {
+    expect(getMapsAvoidParam('exclude_toll')).toBe('tolls');
+  });
+
+  it('maps exclude_motorway to the native "highways" avoid parameter', () => {
+    expect(getMapsAvoidParam('exclude_motorway')).toBe('highways');
+  });
+
+  it('returns null for a generic mapbox_alternative (no native avoid-preference equivalent)', () => {
+    expect(getMapsAvoidParam('mapbox_alternative')).toBeNull();
+  });
+
+  it('returns null for the primary route and any unrecognized method', () => {
+    expect(getMapsAvoidParam('primary')).toBeNull();
+    expect(getMapsAvoidParam('something_new')).toBeNull();
   });
 });
 

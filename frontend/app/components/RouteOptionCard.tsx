@@ -5,7 +5,8 @@ import {
   RouteOption,
   formatAddedDistance,
   formatAddedDuration,
-  getRiskLevelColor,
+  getRiskLabelText,
+  getRiskLabelColor,
   getAllRelevantAdvisories,
   formatAdvisorySummary,
   formatAdvisoryDetailLine,
@@ -56,9 +57,8 @@ export default function RouteOptionCard({ option, color, isSelected, onPress }: 
             )}
           </Text>
           {risk && (
-            <Text style={[styles.riskLevel, { color: getRiskLevelColor(risk.risk_level) }]}>
-              Risk: {risk.risk_level.charAt(0).toUpperCase() + risk.risk_level.slice(1)}
-              {risk.hazard_count > 0 ? ` · ${risk.hazard_count} hazard${risk.hazard_count === 1 ? '' : 's'}` : ''}
+            <Text style={[styles.riskLevel, { color: getRiskLabelColor(risk) }]}>
+              {getRiskLabelText(risk)}
             </Text>
           )}
         </View>

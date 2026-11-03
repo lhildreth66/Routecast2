@@ -10,6 +10,7 @@ export interface RouteGeometryOption {
   route_geometry: string;
   distance_miles: number;
   duration_minutes: number;
+  generation_method?: string;
 }
 
 export interface HazardExposure {
@@ -70,6 +71,7 @@ export interface RouteOption {
   addedDurationMinutes: number | null;
   risk: RouteWeatherRisk | null; // null when weather_reroute is unavailable
   badge: RouteBadge;
+  generationMethod: string; // 'primary' for index 0; backend's generation_method otherwise
 }
 
 export interface RouteWeatherResponseLike {
@@ -126,6 +128,7 @@ export function buildRouteOptions(data: RouteWeatherResponseLike): RouteOption[]
       addedDurationMinutes: null,
       risk,
       badge: resolveBadge(0, risk, data.weather_reroute),
+      generationMethod: 'primary',
     });
   }
 
@@ -149,6 +152,7 @@ export function buildRouteOptions(data: RouteWeatherResponseLike): RouteOption[]
       addedDurationMinutes: durationMinutes - primaryDuration,
       risk,
       badge: resolveBadge(altIndex, risk, data?.weather_reroute),
+      generationMethod: alt.generation_method || 'mapbox_alternative',
     });
   }
 
@@ -183,6 +187,24 @@ export function getRiskLevelColor(level: string | null | undefined): string {
     case 'extreme': return '#ef4444';
     default: return '#6b7280';
   }
+}
+
+/** A route whose weather evaluation timed out or failed must never be displayed as the
+ * maximum-danger "Extreme" level — that would be a fabricated worst-case value standing in
+ * for "we don't know". Checks `uncertain` first, before ever reading risk_level/hazard_count,
+ * which is what actually carried the fabricated "extreme" value from the backend previously. */
+export function getRiskLabelText(risk: RouteWeatherRisk): string {
+  if (risk.uncertain) return 'Risk: Unknown — evaluation unavailable';
+  const label = risk.risk_level.charAt(0).toUpperCase() + risk.risk_level.slice(1);
+  return risk.hazard_count > 0
+    ? `Risk: ${label} · ${risk.hazard_count} hazard${risk.hazard_count === 1 ? '' : 's'}`
+    : `Risk: ${label}`;
+}
+
+/** Color to pair with getRiskLabelText's text — never the alarming "extreme" red for an
+ * uncertain/unevaluated route. */
+export function getRiskLabelColor(risk: RouteWeatherRisk): string {
+  return getRiskLevelColor(risk.uncertain ? null : risk.risk_level);
 }
 
 /** Fixed, accessible palette for up to 4 routes (primary + up to 3 alternates) — distinct hues
@@ -238,6 +260,20 @@ export function buildNavigationWaypoints(
  * strings, in order). Google computes its own route through these points — this is a best-effort
  * bias, never a guarantee the exact selected road path will be followed.
  */
+/**
+ * Google's native Android "Navigate" intent (google.navigation:q=...) supports an optional
+ * avoid= parameter (tolls|highways|ferries) that directly matches how an alternate route was
+ * generated server-side. Returns null when there's no equivalent avoid-preference (e.g. a
+ * generic Mapbox alternative with no specific avoidance rule) — callers must fall back to the
+ * waypoint-biased web Directions URL (and keep the "may not exactly match" disclaimer) in that
+ * case, since this is the only generation method with a genuine native-intent guarantee.
+ */
+export function getMapsAvoidParam(generationMethod: string): 'tolls' | 'highways' | null {
+  if (generationMethod === 'exclude_toll') return 'tolls';
+  if (generationMethod === 'exclude_motorway') return 'highways';
+  return null;
+}
+
 export function buildGoogleMapsDirectionsUrl(origin: string, destination: string, waypoints: string[]): string {
   const params = new URLSearchParams({
     api: '1',
