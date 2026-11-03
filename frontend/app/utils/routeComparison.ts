@@ -230,21 +230,40 @@ export function getOtherOptions(options: RouteOption[], recommended: RouteOption
 
 /** Meaningful label for a route card. Never calls anything "Safest" unless it is actually the
  * backend-confirmed recommendation — a non-recommended alternate is labeled by what's
- * objectively true about it (fastest among the rest, restricted, uncertain, or a balanced
- * middle option) rather than reusing a safety claim that wasn't established for it. */
+ * objectively true about it (fastest, shortest, lowest weather exposure, restricted, or
+ * uncertain) rather than reusing a safety claim that wasn't established for it.
+ *
+ * Every superlative (Fastest/Shortest/Lowest Weather Exposure) is judged against EVERY
+ * option, including the current/recommended route — never just the leftover alternates.
+ * Otherwise a route that is objectively slower/longer/more exposed than the current route
+ * could still win "Fastest"/"Shortest" purely because the current route was excluded from
+ * the comparison pool (the exact bug this replaces). Each superlative can only ever be
+ * awarded to a single route (ties broken by first occurrence), so no two cards can ever
+ * claim the same label. A route that doesn't uniquely win any measured tradeoff is labeled
+ * by its own actual position ("Alternative Route N") rather than a reused generic phrase. */
 export function getRouteLabel(option: RouteOption, allOptions: RouteOption[], recommended: RouteOption | null): string {
   if (recommended && option.index === recommended.index) {
     return option.index === 0 ? 'Current Route' : 'Safest Route';
   }
   if (option.index === 0) return 'Current Route';
-  // Disqualifying/uncertain conditions take priority over "Fastest" — a restricted or
-  // unevaluated route must never be labeled as though speed were its defining trait.
+  // Disqualifying/uncertain conditions take priority over any superlative — a restricted or
+  // unevaluated route must never be labeled as though speed/distance were its defining trait.
   if (option.badge.kind === 'restricted') return 'Restricted Route';
   if (option.badge.kind === 'uncertain') return 'Uncertain Route';
-  const others = allOptions.filter((o) => !recommended || o.index !== recommended.index);
-  const fastest = others.reduce((a, b) => (b.durationMinutes < a.durationMinutes ? b : a), others[0]);
-  if (fastest && option.index === fastest.index) return 'Fastest Route';
-  return 'Balanced Route';
+
+  const fastest = allOptions.reduce((a, b) => (b.durationMinutes < a.durationMinutes ? b : a), allOptions[0]);
+  if (option.index === fastest.index) return 'Fastest Route';
+
+  const shortest = allOptions.reduce((a, b) => (b.distanceMiles < a.distanceMiles ? b : a), allOptions[0]);
+  if (option.index === shortest.index) return 'Shortest Route';
+
+  const lowestExposure = allOptions.reduce(
+    (a, b) => (getRouteExposureMiles(b.risk) < getRouteExposureMiles(a.risk) ? b : a),
+    allOptions[0]
+  );
+  if (option.index === lowestExposure.index) return 'Lowest Weather Exposure Route';
+
+  return `Alternative Route ${option.index + 1}`;
 }
 
 /** Plain-English comparison vs. the recommended option, e.g. "28 minutes longer and 14 miles

@@ -862,23 +862,14 @@ export default function RouteScreen() {
                     />
                   );
                 })}
-
-                {selectedRouteIndex !== 0 && (
-                  <View style={styles.compareCaveatBox}>
-                    <Ionicons name="alert-circle-outline" size={16} color="#eab308" />
-                    <Text style={styles.compareCaveatText}>
-                      Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
-                    </Text>
-                  </View>
-                )}
               </ScrollView>
 
               {/* Sticky navigation button — always visible regardless of scroll position,
                   functional for whichever route is currently selected (default: the
                   recommended one). Never silently sends the customer along a different
-                  route: the disclaimer above (inside the scroll area) stays visible for
-                  every non-primary selection, and the label always names the actual
-                  selected route rather than implying a universal guarantee. */}
+                  route: the small gray caption below stays visible for every non-primary
+                  selection, and the label always names the actual selected route rather
+                  than implying a universal guarantee. */}
               {selectedOption && (
                 <TouchableOpacity
                   style={styles.compareUseRouteBtn}
@@ -889,6 +880,11 @@ export default function RouteScreen() {
                     {getNavigationButtonLabel(selectedOption, routeOptions, recommendedOption)}
                   </Text>
                 </TouchableOpacity>
+              )}
+              {selectedRouteIndex !== 0 && (
+                <Text style={styles.compareCaveatText}>
+                  Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
+                </Text>
               )}
             </View>
           </View>
@@ -2083,21 +2079,12 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     marginBottom: 8,
   },
-  compareCaveatBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: '#3f2f0a',
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 12,
-    padding: 10,
-    borderRadius: 10,
-  },
   compareCaveatText: {
-    color: '#eab308',
-    fontSize: 12,
-    flex: 1,
+    color: '#a1a1aa',
+    fontSize: 11,
+    textAlign: 'center',
+    marginHorizontal: 24,
+    marginBottom: 12,
   },
   compareUseRouteBtn: {
     flexDirection: 'row',
@@ -2105,7 +2092,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#2563eb',
     marginHorizontal: 16,
-    marginVertical: 16,
+    marginTop: 16,
+    marginBottom: 4,
     paddingVertical: 14,
     borderRadius: 12,
     gap: 8,

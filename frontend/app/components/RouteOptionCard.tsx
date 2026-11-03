@@ -21,7 +21,7 @@ interface RouteOptionCardProps {
   color: string;
   isSelected: boolean;
   onPress: () => void;
-  /** Overrides option.label when provided (e.g. "Safest Route" / "Fastest Route" / "Balanced
+  /** Overrides option.label when provided (e.g. "Safest Route" / "Fastest Route" / "Shortest
    * Route") — computed by the caller via getRouteLabel so every card and the sticky nav
    * button always agree on the same wording. */
   displayLabel?: string;
@@ -39,17 +39,22 @@ function formatDuration(minutes: number): string {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
-function AdvisoryGroup({
-  title,
-  advisories,
-  iconColor,
+/** Single one-line, collapsed-by-default advisory summary covering both "On Your Route"
+ * (confirmed polygon overlap) and "General Alerts in Your Area" (zone-only/unconfirmed)
+ * groups — kept as ONE visible line per card (not two) to match the simplified-card
+ * requirement, while the expanded detail view still lists each group under its own
+ * heading so the on-route-vs-general-area distinction is never lost, only collapsed. */
+function AdvisorySummary({
+  groups,
 }: {
-  title: string;
-  advisories: ReturnType<typeof getOnRouteAdvisories>;
-  iconColor: string;
+  groups: { title: string; advisories: ReturnType<typeof getOnRouteAdvisories>; iconColor: string }[];
 }) {
   const [expanded, setExpanded] = useState(false);
-  if (advisories.length === 0) return null;
+  const nonEmpty = groups.filter((g) => g.advisories.length > 0);
+  if (nonEmpty.length === 0) return null;
+  const combined = nonEmpty.flatMap((g) => g.advisories);
+  const summaryText = formatAdvisorySummary(combined);
+  const iconColor = nonEmpty[0].iconColor;
   return (
     <View style={styles.advisoriesBlock}>
       <TouchableOpacity
@@ -57,23 +62,22 @@ function AdvisoryGroup({
         onPress={() => setExpanded((prev) => !prev)}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${title}: ${formatAdvisorySummary(advisories)}. ${expanded ? 'Hide' : 'Show'} details.`}
+        accessibilityLabel={`${summaryText}. ${expanded ? 'Hide' : 'Show'} details.`}
       >
         <Ionicons name="warning-outline" size={14} color={iconColor} />
-        <Text style={[styles.advisoriesSummaryText, { color: iconColor }]}>
-          {title}: {formatAdvisorySummary(advisories)}
-        </Text>
+        <Text style={[styles.advisoriesSummaryText, { color: iconColor }]}>{summaryText}</Text>
         <Text style={styles.advisoriesToggleText}>{expanded ? 'Hide details' : 'View details'}</Text>
       </TouchableOpacity>
-      {expanded && (
-        <View style={styles.advisoriesDetailList}>
-          {advisories.map((advisory) => (
+      {expanded && nonEmpty.map((group) => (
+        <View key={group.title} style={styles.advisoriesDetailList}>
+          <Text style={styles.advisoriesGroupTitle}>{group.title}</Text>
+          {group.advisories.map((advisory) => (
             <Text key={advisory.alert_id} style={styles.advisoriesDetailLine}>
               • {formatAdvisoryDetailLine(advisory)}
             </Text>
           ))}
         </View>
-      )}
+      ))}
     </View>
   );
 }
@@ -146,8 +150,12 @@ export default function RouteOptionCard({ option, color, isSelected, onPress, di
         </View>
       )}
 
-      <AdvisoryGroup title="On Your Route" advisories={onRouteAdvisories} iconColor="#eab308" />
-      <AdvisoryGroup title="General Alerts in Your Area" advisories={generalAreaAdvisories} iconColor="#a1a1aa" />
+      <AdvisorySummary
+        groups={[
+          { title: 'On Your Route', advisories: onRouteAdvisories, iconColor: '#eab308' },
+          { title: 'General Alerts in Your Area', advisories: generalAreaAdvisories, iconColor: '#a1a1aa' },
+        ]}
+      />
     </TouchableOpacity>
   );
 }
@@ -255,6 +263,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     flexShrink: 1,
+  },
+  advisoriesGroupTitle: {
+    color: '#d4d4d8',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 4,
   },
   advisoriesToggleText: {
     color: '#60a5fa',

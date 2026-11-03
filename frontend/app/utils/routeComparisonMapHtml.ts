@@ -63,8 +63,11 @@ export function generateRouteComparisonMapHtml(routes: RouteOption[], selectedIn
 
         // Reuses the same IEM NWS watch/warning/advisory WMS layer the radar map already
         // uses (frontend/app/route.tsx generateRadarMapHtml) — radar code itself is untouched.
+        // Kept at low opacity here (unlike the radar map) so it reads as general regional
+        // context only — the confirmed, route-relevant hazard polygons below (hazardLayerGroup,
+        // drawn in solid red) are the only ones meant to look "relevant to your trip."
         L.tileLayer.wms('https://mesonet.agron.iastate.edu/cgi-bin/wms/us/wwa.cgi', {
-          layers: 'warnings_c', format: 'image/png', transparent: true, version: '1.3.0', opacity: 0.6, zIndex: 400
+          layers: 'warnings_c', format: 'image/png', transparent: true, version: '1.3.0', opacity: 0.25, zIndex: 400
         }).addTo(map);
 
         // Added to the map BEFORE the route lines below, so — within Leaflet's default

@@ -479,6 +479,22 @@ describe('getOtherOptions', () => {
   });
 });
 
+function makeIndexedOption(index: number, overrides: Partial<RouteOption> = {}): RouteOption {
+  return {
+    index,
+    label: `Route ${index + 1}`,
+    routeGeometry: 'g',
+    distanceMiles: 100,
+    durationMinutes: 120,
+    addedDistanceMiles: index === 0 ? null : 0,
+    addedDurationMinutes: index === 0 ? null : 0,
+    risk: null,
+    badge: { kind: 'none' },
+    generationMethod: index === 0 ? 'primary' : 'mapbox_alternative',
+    ...overrides,
+  };
+}
+
 describe('getRouteLabel', () => {
   it('labels the primary route "Current Route" when it is the recommendation (no safer alternative found)', () => {
     const options = buildRouteOptions(baseRoute);
@@ -492,10 +508,56 @@ describe('getRouteLabel', () => {
     expect(getRouteLabel(recommended, options, recommended)).toBe('Safest Route');
   });
 
-  it('labels the quickest non-recommended option "Fastest Route"', () => {
-    const options = buildRouteOptions(baseRoute); // alt1: 195min, alt2: 200min
-    const recommended = options[0]; // primary, 180min
-    expect(getRouteLabel(options[1], options, recommended)).toBe('Fastest Route');
+  it('never labels an alternate "Fastest Route" when the current/recommended route is actually quicker (the reported bug)', () => {
+    // Current route: 4h10m/300mi, genuinely the fastest AND shortest of everything shown.
+    // The old buggy logic excluded the current route from the "fastest" comparison pool
+    // entirely, so the quickest ALTERNATE (4h39m) would still win "Fastest Route" despite
+    // being slower than the current route — this must never happen.
+    const current = makeIndexedOption(0, { distanceMiles: 300, durationMinutes: 250 });
+    const alt1 = makeIndexedOption(1, { distanceMiles: 310, durationMinutes: 279 });
+    const alt2 = makeIndexedOption(2, { distanceMiles: 320, durationMinutes: 290 });
+    const alt3 = makeIndexedOption(3, { distanceMiles: 305, durationMinutes: 285 });
+    const options = [current, alt1, alt2, alt3];
+    const recommended = current; // no safer alternative found
+    expect(getRouteLabel(alt1, options, recommended)).not.toBe('Fastest Route');
+    expect(getRouteLabel(alt2, options, recommended)).not.toBe('Fastest Route');
+    expect(getRouteLabel(alt3, options, recommended)).not.toBe('Fastest Route');
+  });
+
+  it('labels the globally fastest alternate "Fastest Route" when it truly is faster than the current/recommended route', () => {
+    const current = makeIndexedOption(0, { distanceMiles: 200, durationMinutes: 300 });
+    const safest = makeIndexedOption(1, { distanceMiles: 210, durationMinutes: 320 }); // backend-recommended
+    const trueFastest = makeIndexedOption(2, { distanceMiles: 205, durationMinutes: 290 }); // faster than current
+    const other = makeIndexedOption(3, { distanceMiles: 220, durationMinutes: 310 });
+    const options = [current, safest, trueFastest, other];
+    const recommended = safest;
+    expect(getRouteLabel(trueFastest, options, recommended)).toBe('Fastest Route');
+  });
+
+  it('labels the globally shortest alternate "Shortest Route" when it is not also the fastest', () => {
+    const current = makeIndexedOption(0, { distanceMiles: 200, durationMinutes: 300 });
+    const safest = makeIndexedOption(1, { distanceMiles: 210, durationMinutes: 320 });
+    const fastest = makeIndexedOption(2, { distanceMiles: 205, durationMinutes: 290 });
+    const shortest = makeIndexedOption(3, { distanceMiles: 190, durationMinutes: 305 }); // shorter than current, not fastest
+    const options = [current, safest, fastest, shortest];
+    const recommended = safest;
+    expect(getRouteLabel(shortest, options, recommended)).toBe('Shortest Route');
+  });
+
+  it('labels the alternate with the lowest real weather exposure "Lowest Weather Exposure Route" when it wins no other metric', () => {
+    const makeHazard = (miles: number) => ({
+      alert_id: 'a', event: 'Flood Watch', severity: 'Moderate', exposure_miles: miles, exposure_minutes: 5,
+      exposure_method: 'polygon_intersection' as const, entry_mile: 1, temporally_relevant: true, shared_with_all_routes: false, weight: 1,
+    });
+    // current/safest both carry SOME exposure too, so the "lowest exposure" superlative is
+    // judged across every option \u2014 not just the leftover alternates \u2014 same principle as fastest/shortest.
+    const current = makeIndexedOption(0, { distanceMiles: 200, durationMinutes: 300, risk: makeRisk({ hazard_exposures: [makeHazard(5)] }) });
+    const safest = makeIndexedOption(1, { distanceMiles: 210, durationMinutes: 320, risk: makeRisk({ hazard_exposures: [makeHazard(6)] }) });
+    const lowExposure = makeIndexedOption(2, { distanceMiles: 215, durationMinutes: 325, risk: makeRisk({ hazard_exposures: [makeHazard(1)] }) });
+    const highExposure = makeIndexedOption(3, { distanceMiles: 218, durationMinutes: 330, risk: makeRisk({ hazard_exposures: [makeHazard(8)] }) });
+    const options = [current, safest, lowExposure, highExposure];
+    const recommended = safest;
+    expect(getRouteLabel(lowExposure, options, recommended)).toBe('Lowest Weather Exposure Route');
   });
 
   it('labels a restricted (bridge/height) alternative "Restricted Route"', () => {
@@ -522,10 +584,23 @@ describe('getRouteLabel', () => {
     expect(getRouteLabel(options[1], options, recommended)).toBe('Uncertain Route');
   });
 
-  it('falls back to "Balanced Route" for anything else', () => {
-    const options = buildRouteOptions(baseRoute);
+  it('falls back to a numbered "Alternative Route N" label (by actual position) for anything that wins no measured tradeoff, never "Balanced Route"', () => {
+    const options = buildRouteOptions(baseRoute); // current is fastest+shortest; alt1/alt2 win nothing
     const recommended = options[0];
-    expect(getRouteLabel(options[2], options, recommended)).toBe('Balanced Route'); // slower than alt1, not fastest/restricted/uncertain
+    expect(getRouteLabel(options[1], options, recommended)).toBe('Alternative Route 2');
+    expect(getRouteLabel(options[2], options, recommended)).toBe('Alternative Route 3');
+  });
+
+  it('never assigns the same label to two different routes, even when several tie on every metric', () => {
+    const current = makeIndexedOption(0, { distanceMiles: 300, durationMinutes: 250 });
+    const alt1 = makeIndexedOption(1, { distanceMiles: 310, durationMinutes: 279 });
+    const alt2 = makeIndexedOption(2, { distanceMiles: 320, durationMinutes: 290 });
+    const alt3 = makeIndexedOption(3, { distanceMiles: 305, durationMinutes: 285 });
+    const options = [current, alt1, alt2, alt3];
+    const recommended = current;
+    const labels = options.map((o) => getRouteLabel(o, options, recommended));
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels).toEqual(['Current Route', 'Alternative Route 2', 'Alternative Route 3', 'Alternative Route 4']);
   });
 });
 
@@ -632,7 +707,8 @@ describe('getNavigationButtonLabel', () => {
     const options = buildRouteOptions(baseRoute);
     const recommended = options[0];
     expect(getNavigationButtonLabel(options[0], options, recommended)).toBe('Navigate with Current Route');
-    expect(getNavigationButtonLabel(options[1], options, recommended)).toBe('Navigate with Fastest Route');
+    expect(getNavigationButtonLabel(options[1], options, recommended))
+      .toBe(`Navigate with ${getRouteLabel(options[1], options, recommended)}`);
   });
 });
 
