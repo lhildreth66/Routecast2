@@ -469,6 +469,20 @@ export function isCurrentLocationOrigin(origin: string | null | undefined): bool
   return normalized === 'current location' || normalized === 'my location';
 }
 
+/** Android's native `google.navigation:` intent — the ONLY supported mechanism that launches
+ * Google Maps directly into LIVE, voice-guided turn-by-turn navigation. It has no origin
+ * parameter at all (it always starts from the device's real GPS position), so it must never
+ * be used for a manually entered origin — that's the exact bug fixed in a8c92beb. It is the
+ * correct choice ONLY when the RouteCast origin IS the device's current location, since in
+ * that case "start from wherever the phone is" is precisely what the user asked for. The
+ * Google Maps web Directions URL (buildGoogleMapsDirectionsUrl) is Google's documented trip
+ * "preview" mechanism — it always shows a reviewable route with a manual Start button and
+ * never auto-launches live navigation, which is why this native intent is needed alongside it. */
+export function buildNativeNavigationIntent(destination: string, avoid?: 'tolls' | 'highways'): string {
+  const base = `google.navigation:q=${encodeURIComponent(destination)}`;
+  return avoid ? `${base}&avoid=${avoid}` : base;
+}
+
 export function buildGoogleMapsDirectionsUrl(
   origin: string | null,
   destination: string,

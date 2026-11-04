@@ -9,6 +9,7 @@ import {
   pickIntermediateWaypoints,
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
+  buildNativeNavigationIntent,
   getMapsAvoidParam,
   isCurrentLocationOrigin,
   getRecommendedOption,
@@ -455,6 +456,21 @@ describe('isCurrentLocationOrigin', () => {
     expect(isCurrentLocationOrigin('')).toBe(false);
     expect(isCurrentLocationOrigin(null)).toBe(false);
     expect(isCurrentLocationOrigin(undefined)).toBe(false);
+  });
+});
+
+describe('buildNativeNavigationIntent', () => {
+  it('builds a destination-only native intent with no avoid param', () => {
+    expect(buildNativeNavigationIntent('Cedar Rapids, Iowa')).toBe('google.navigation:q=Cedar%20Rapids%2C%20Iowa');
+  });
+
+  it('appends an avoid param when provided', () => {
+    expect(buildNativeNavigationIntent('Cedar Rapids, Iowa', 'tolls')).toBe('google.navigation:q=Cedar%20Rapids%2C%20Iowa&avoid=tolls');
+    expect(buildNativeNavigationIntent('Cedar Rapids, Iowa', 'highways')).toBe('google.navigation:q=Cedar%20Rapids%2C%20Iowa&avoid=highways');
+  });
+
+  it('properly encodes spaces and commas in the destination', () => {
+    expect(buildNativeNavigationIntent('456 Oak Ave, Peoria, IL')).toBe('google.navigation:q=456%20Oak%20Ave%2C%20Peoria%2C%20IL');
   });
 });
 
