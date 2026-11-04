@@ -459,15 +459,38 @@ export function getMapsAvoidParam(generationMethod: string): 'tolls' | 'highways
   return null;
 }
 
-export function buildGoogleMapsDirectionsUrl(origin: string, destination: string, waypoints: string[]): string {
+/** Sentinel strings meaning "use the phone's real GPS location", not a geocoded address. None
+ * of RouteCast's current trip-entry screens produce this value today, but the navigation
+ * handoff must still do the right thing if a "Current Location" origin is ever introduced —
+ * it must result in real GPS navigation, never be silently geocoded as a literal address. */
+export function isCurrentLocationOrigin(origin: string | null | undefined): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().toLowerCase();
+  return normalized === 'current location' || normalized === 'my location';
+}
+
+export function buildGoogleMapsDirectionsUrl(
+  origin: string | null,
+  destination: string,
+  waypoints: string[],
+  avoid: ('tolls' | 'highways')[] = []
+): string {
   const params = new URLSearchParams({
     api: '1',
-    origin,
     destination,
     travelmode: 'driving',
   });
+  // Omitting origin (e.g. for a "Current Location" origin) makes Google Maps fall back to the
+  // device's real GPS location by itself — never substitute a GPS read of our own here, since
+  // that would defeat the whole point of letting Google Maps decide when that's appropriate.
+  if (origin) {
+    params.set('origin', origin);
+  }
   if (waypoints.length > 0) {
     params.set('waypoints', waypoints.join('|'));
+  }
+  if (avoid.length > 0) {
+    params.set('avoid', avoid.join(','));
   }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }

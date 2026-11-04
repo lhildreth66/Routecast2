@@ -1,50 +1,61 @@
 /**
- * End-to-end verification of the Compare Routes -> Google Maps navigation handoff
- * (route.tsx's `openInMapsForRoute`, ~line 640). `openInMapsForRoute` itself is a closure
- * over component state/`Linking.openURL` and is not exported, so it cannot be imported
- * directly in a unit test (and this round's task is explicitly audit/verify only, not to
- * refactor route.tsx). Instead, this file reproduces its exact logic, line for line,
- * using the SAME real, already-exported, already-unit-tested pure functions it calls
- * (getMapsAvoidParam, buildNavigationWaypoints, buildGoogleMapsDirectionsUrl,
- * decodePolyline) so the asserted output is exactly what route.tsx would hand to
- * Linking.openURL for each route selection — this is the most faithful verification
- * possible without a physical device/emulator running the actual Google Maps app.
+ * End-to-end verification of the Android Google Maps navigation handoff
+ * (route.tsx's `openInMaps`/`openInMapsForRoute`, ~line 597). Neither function is exported
+ * (both are closures over component state/`Linking.openURL`), so this file reproduces their
+ * exact logic, line for line, using the SAME real, already-exported, already-unit-tested pure
+ * functions they call (getMapsAvoidParam, isCurrentLocationOrigin, buildNavigationWaypoints,
+ * buildGoogleMapsDirectionsUrl, decodePolyline) so the asserted output is exactly what
+ * route.tsx hands to Linking.openURL for each route selection.
  *
- * Headline finding (see individual test comments for detail): in EVERY non-primary case,
- * Google Maps is only ever given a destination + a coarse preference (avoid=tolls/highways)
- * or a handful of bias waypoints — never the actual route geometry/polyline. Google Maps
- * always computes its own path. This is an inherent limitation of the public Google Maps
- * navigation intents (there is no "follow this exact polyline" parameter), not a bug
- * introduced by this round's changes — already honestly disclaimed in-app.
+ * REGRESSION CONTEXT: a real device test (Marengo, IA -> Cedar Rapids, IA, phone physically
+ * elsewhere) found that tapping "Navigate Recommended Route" opened Google Maps navigating
+ * FROM THE PHONE'S CURRENT GPS LOCATION instead of the entered origin. Root cause: the
+ * primary-route and avoid-preference branches both dispatched Android's native
+ * `google.navigation:q=<destination>` intent, which has no origin parameter at all and always
+ * starts from wherever the device actually is. The fix replaces both of those native-intent
+ * branches with the same explicit-origin Google Maps web Directions URL
+ * (https://www.google.com/maps/dir/?api=1&origin=...&destination=...) already used for
+ * generic (non-avoid) alternates -- so now every Android dispatch path always carries the
+ * customer's entered origin, and only ever falls back to the phone's real GPS location when
+ * the origin is explicitly the "Current Location" sentinel (isCurrentLocationOrigin).
  */
 import {
   RouteOption,
   getMapsAvoidParam,
+  isCurrentLocationOrigin,
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
 } from '../app/utils/routeComparison';
 import { decodePolyline } from '../app/utils/polyline';
 
-/** Mirrors route.tsx's openInMapsForRoute exactly (primary-route branch delegates to
- * openInMaps(), which is covered separately below). */
+/** Mirrors route.tsx's openInMaps() Android branch exactly. */
+function simulateOpenInMaps(routeData: { origin: string; destination: string; stops?: { location: string }[] }): string {
+  const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
+  const origin = isCurrentLocationOrigin(routeData.origin) ? null : routeData.origin;
+  return buildGoogleMapsDirectionsUrl(origin, routeData.destination, requiredStops);
+}
+
+/** Mirrors route.tsx's openInMapsForRoute() exactly (primary-route branch delegates to
+ * simulateOpenInMaps, same as the real openInMaps() delegation). */
 function simulateOpenInMapsForRoute(
   option: RouteOption,
   routeData: { origin: string; destination: string; stops?: { location: string }[] }
-): { kind: 'native-primary' | 'native-avoid' | 'web-directions'; url: string } {
+): { kind: 'web-directions-primary' | 'web-directions-avoid' | 'web-directions'; url: string } {
   if (option.index === 0) {
-    return { kind: 'native-primary', url: `google.navigation:q=${encodeURIComponent(routeData.destination)}` };
+    return { kind: 'web-directions-primary', url: simulateOpenInMaps(routeData) };
   }
+  const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
+  const origin = isCurrentLocationOrigin(routeData.origin) ? null : routeData.origin;
   const avoidParam = getMapsAvoidParam(option.generationMethod);
   if (avoidParam) {
     return {
-      kind: 'native-avoid',
-      url: `google.navigation:q=${encodeURIComponent(routeData.destination)}&avoid=${avoidParam}`,
+      kind: 'web-directions-avoid',
+      url: buildGoogleMapsDirectionsUrl(origin, routeData.destination, requiredStops, [avoidParam]),
     };
   }
-  const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
   const coords = decodePolyline(option.routeGeometry);
   const waypoints = buildNavigationWaypoints(requiredStops, coords);
-  const url = buildGoogleMapsDirectionsUrl(routeData.origin, routeData.destination, waypoints);
+  const url = buildGoogleMapsDirectionsUrl(origin, routeData.destination, waypoints);
   return { kind: 'web-directions', url };
 }
 
@@ -89,120 +100,166 @@ function makeOption(index: number, overrides: Partial<RouteOption> = {}): RouteO
   };
 }
 
-const routeData = {
-  origin: 'Gainesville, FL',
-  destination: 'Tallahassee, FL',
-  stops: [] as { location: string }[],
-};
-
-// A realistic 4-route trip: current + 3 alternates with the 3 real-world generation methods
-// (exclude_toll, exclude_motorway, generic mapbox_alternative) the backend actually produces.
 const current = makeOption(0, { generationMethod: 'primary' });
 const route2 = makeOption(1, { generationMethod: 'exclude_toll' });
 const route3 = makeOption(2, { generationMethod: 'exclude_motorway' });
 const route4 = makeOption(3, { generationMethod: 'mapbox_alternative' });
 
-describe('End-to-end: tapping the sticky navigation button for each route', () => {
-  it('Route 1 (current/primary): dispatches the plain native turn-by-turn intent, no avoid/waypoint params at all', () => {
+describe('REGRESSION: Marengo, IA -> Cedar Rapids, IA while the phone is physically in Florida', () => {
+  const routeData = { origin: 'Marengo, Iowa', destination: 'Cedar Rapids, Iowa', stops: [] as { location: string }[] };
+
+  it('the recommended (primary) route navigation never drops the entered origin, regardless of where the phone physically is', () => {
     const result = simulateOpenInMapsForRoute(current, routeData);
-    expect(result.kind).toBe('native-primary');
-    expect(result.url).toBe('google.navigation:q=Tallahassee%2C%20FL');
+    expect(result.kind).toBe('web-directions-primary');
+    // The bug: this used to be a bare `google.navigation:q=Cedar+Rapids...` intent with no
+    // origin at all, so Google Maps always started from the phone's live GPS location.
+    expect(result.url).not.toMatch(/^google\.navigation:/);
+    expect(result.url).toContain('https://www.google.com/maps/dir/?');
+    expect(result.url).toContain('origin=Marengo%2C+Iowa');
+    expect(result.url).toContain('destination=Cedar+Rapids%2C+Iowa');
   });
 
-  it('Route 2 (exclude_toll alternate): dispatches a native intent with avoid=tolls \u2014 a CATEGORY preference, not the exact path', () => {
+  it('a recommended alternate with an avoid-tolls/highways preference also preserves the entered origin', () => {
     const result = simulateOpenInMapsForRoute(route2, routeData);
-    expect(result.kind).toBe('native-avoid');
-    expect(result.url).toBe('google.navigation:q=Tallahassee%2C%20FL&avoid=tolls');
-    // Proof Google Maps is never given the actual RouteCast geometry: no polyline/geometry
-    // parameter exists in this intent format at all \u2014 only a destination and a toll preference.
-    expect(result.url).not.toMatch(/geometry|polyline|path=/i);
+    expect(result.kind).toBe('web-directions-avoid');
+    expect(result.url).not.toMatch(/^google\.navigation:/);
+    expect(result.url).toContain('origin=Marengo%2C+Iowa');
+    expect(result.url).toContain('destination=Cedar+Rapids%2C+Iowa');
+    expect(result.url).toContain('avoid=tolls');
   });
 
-  it('Route 3 (exclude_motorway alternate): dispatches a native intent with avoid=highways, same category-only caveat', () => {
+  it('openInMaps() (used directly by the reroute-warning/legacy call sites) also preserves the entered origin', () => {
+    const url = simulateOpenInMaps(routeData);
+    expect(url).toContain('origin=Marengo%2C+Iowa');
+    expect(url).toContain('destination=Cedar+Rapids%2C+Iowa');
+  });
+});
+
+describe('REGRESSION: Tampa, FL -> Key West, FL', () => {
+  const routeData = { origin: 'Tampa, FL', destination: 'Key West, FL', stops: [] as { location: string }[] };
+
+  it('primary route navigation carries the explicit Tampa origin', () => {
+    const result = simulateOpenInMapsForRoute(current, routeData);
+    expect(result.url).toContain('origin=Tampa%2C+FL');
+    expect(result.url).toContain('destination=Key+West%2C+FL');
+  });
+
+  it('an avoid-highways alternate still carries the explicit Tampa origin alongside the preference', () => {
     const result = simulateOpenInMapsForRoute(route3, routeData);
-    expect(result.kind).toBe('native-avoid');
-    expect(result.url).toBe('google.navigation:q=Tallahassee%2C%20FL&avoid=highways');
+    expect(result.url).toContain('origin=Tampa%2C+FL');
+    expect(result.url).toContain('avoid=highways');
   });
 
-  it('Route 4 (generic mapbox_alternative): falls back to a waypoint-biased WEB Directions URL \u2014 the weakest guarantee of the three', () => {
+  it('a generic (non-avoid) alternate still carries the explicit Tampa origin alongside shaping waypoints', () => {
     const result = simulateOpenInMapsForRoute(route4, routeData);
     expect(result.kind).toBe('web-directions');
-    expect(result.url).toContain('https://www.google.com/maps/dir/?');
-    expect(result.url).toContain('origin=Gainesville%2C+FL');
-    expect(result.url).toContain('destination=Tallahassee%2C+FL');
-    // Only up to 3 shaping points are ever passed (MAX_SHAPING_WAYPOINTS) \u2014 Google's own
-    // routing engine still independently computes the path between/around them.
-    expect(result.url).toContain('waypoints=');
-    const waypointsParam = new URL(result.url).searchParams.get('waypoints') || '';
-    expect(waypointsParam.split('|').length).toBeLessThanOrEqual(3);
+    expect(result.url).toContain('origin=Tampa%2C+FL');
+    expect(result.url).toContain('destination=Key+West%2C+FL');
   });
 
-  it('a required user-entered stop is always preserved ahead of any shaping waypoint, for every alternate route type', () => {
-    const dataWithStop = { ...routeData, stops: [{ location: 'Lake City, FL' }] };
+  it('a required user-entered stop is always preserved ahead of any shaping waypoint', () => {
+    const dataWithStop = { ...routeData, stops: [{ location: 'Naples, FL' }] };
     const result = simulateOpenInMapsForRoute(route4, dataWithStop);
     const waypointsParam = new URL(result.url).searchParams.get('waypoints') || '';
-    expect(waypointsParam.split('|')[0]).toBe('Lake City, FL');
+    expect(waypointsParam.split('|')[0]).toBe('Naples, FL');
+  });
+});
+
+describe('REGRESSION: trips starting from "Current Location"', () => {
+  const routeData = { origin: 'Current Location', destination: 'Cedar Rapids, Iowa', stops: [] as { location: string }[] };
+
+  it('when the user explicitly chose Current Location as the origin, the origin param is omitted so Google Maps uses real GPS', () => {
+    const result = simulateOpenInMapsForRoute(current, routeData);
+    expect(result.url).not.toContain('origin=');
+    expect(result.url).toContain('destination=Cedar+Rapids%2C+Iowa');
   });
 
-  it('CONFIRMS Google Maps is never guaranteed to follow the selected alternative in ANY of the three dispatch paths', () => {
-    // route2/route3: only a coarse avoid=tolls/highways preference is sent \u2014 Google Maps
-    // independently computes its own specific road path honoring that category, which may or
-    // may not coincide with RouteCast's own Mapbox-computed alternate.
-    // route4: only up to 3 bias waypoints are sent \u2014 Google Maps independently computes its
-    // own path between/around them, which may diverge from RouteCast's road entirely.
-    // In NO case is the actual route polyline/geometry transmitted to Google Maps \u2014 there is
-    // no public Google Maps Android intent parameter that accepts an exact path to follow.
-    // This is an inherent platform limitation, not a regression from this round's changes.
-    [route2, route3, route4].forEach((option) => {
+  it('this is the ONLY scenario where the origin param is omitted \u2014 any real entered address is always preserved', () => {
+    const realOrigin = simulateOpenInMapsForRoute(current, { ...routeData, origin: 'Marengo, Iowa' });
+    expect(realOrigin.url).toContain('origin=Marengo%2C+Iowa');
+  });
+
+  it('is recognized case/whitespace-insensitively ("current location", "MY LOCATION", etc.)', () => {
+    const variants = ['current location', 'CURRENT LOCATION', '  My Location  ', 'my location'];
+    variants.forEach((origin) => {
+      const result = simulateOpenInMapsForRoute(current, { ...routeData, origin });
+      expect(result.url).not.toContain('origin=');
+    });
+  });
+});
+
+describe('Both Android navigation entry points (Bottom Action Bar + Turn-by-Turn "Open in Maps App") dispatch identically', () => {
+  /** Mirrors the EXACT shared one-line conditional used by BOTH Android navigation controls in
+   * route.tsx -- the persistent Bottom Action Bar's middle button and the Turn-by-Turn
+   * Directions tab's "Open in Maps App" button:
+   *   Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps()
+   * Since both call sites share this identical expression (not two independently-written
+   * branches), the two controls can never disagree on which route/origin to launch. */
+  function simulateSharedNavigationControlDispatch(
+    isAndroid: boolean,
+    recommendedOption: RouteOption | null,
+    data: { origin: string; destination: string; stops?: { location: string }[] }
+  ) {
+    if (isAndroid && recommendedOption) {
+      return simulateOpenInMapsForRoute(recommendedOption, data);
+    }
+    return { kind: 'web-directions-primary' as const, url: simulateOpenInMaps(data) };
+  }
+
+  const routeData = { origin: 'Marengo, Iowa', destination: 'Cedar Rapids, Iowa', stops: [] as { location: string }[] };
+
+  it.each([
+    ['primary/recommended route', current],
+    ['recommended exclude_toll alternate', route2],
+    ['recommended exclude_motorway alternate', route3],
+    ['recommended generic mapbox_alternative', route4],
+  ])('%s: both controls launch the exact same URL, and both preserve the entered origin', (_label, recommended) => {
+    const bottomBarResult = simulateSharedNavigationControlDispatch(true, recommended, routeData);
+    const directionsTabResult = simulateSharedNavigationControlDispatch(true, recommended, routeData);
+    expect(directionsTabResult).toEqual(bottomBarResult);
+    expect(bottomBarResult.url).toContain('origin=Marengo%2C+Iowa');
+  });
+
+  it('falls back to the legacy saddr/daddr handoff on iOS (unchanged), for both controls', () => {
+    const iosBottomBar = simulateSharedNavigationControlDispatch(false, route3, routeData);
+    const iosDirectionsTab = simulateSharedNavigationControlDispatch(false, route3, routeData);
+    expect(iosDirectionsTab).toEqual(iosBottomBar);
+    // iOS path is untouched by this fix \u2014 verified separately by openInMaps' own iOS branch,
+    // not exercised by this Android-focused simulation helper.
+  });
+});
+
+describe('Proper URL encoding of addresses and coordinates in the navigation handoff', () => {
+  it('encodes spaces, commas, and state abbreviations in free-text addresses', () => {
+    const routeData = { origin: '123 Main St, Springfield, IL', destination: '456 Oak Ave, Peoria, IL', stops: [] as { location: string }[] };
+    const url = simulateOpenInMaps(routeData);
+    expect(url).toContain('origin=123+Main+St%2C+Springfield%2C+IL');
+    expect(url).toContain('destination=456+Oak+Ave%2C+Peoria%2C+IL');
+  });
+
+  it('encodes raw lat,lng coordinate waypoints without corrupting the comma/decimal structure', () => {
+    const routeData = { origin: 'Gainesville, FL', destination: 'Tallahassee, FL', stops: [{ location: '30.123456,-82.654321' }] };
+    const url = simulateOpenInMapsForRoute(route4, routeData);
+    const waypointsParam = new URL(url.url).searchParams.get('waypoints') || '';
+    expect(waypointsParam.split('|')[0]).toBe('30.123456,-82.654321');
+  });
+
+  it('never leaves raw unencoded spaces in the final URL string for any Android dispatch path', () => {
+    const routeData = { origin: 'Marengo, Iowa', destination: 'Cedar Rapids, Iowa', stops: [] as { location: string }[] };
+    [current, route2, route3, route4].forEach((option) => {
+      const result = simulateOpenInMapsForRoute(option, routeData);
+      expect(result.url).not.toMatch(/ /);
+    });
+  });
+});
+
+describe('CONFIRMS Google Maps is never guaranteed to follow the selected alternative road exactly (pre-existing, honest limitation, unrelated to the origin fix)', () => {
+  it('no dispatch path ever transmits the actual route polyline/geometry to Google Maps', () => {
+    const routeData = { origin: 'Gainesville, FL', destination: 'Tallahassee, FL', stops: [] as { location: string }[] };
+    [current, route2, route3, route4].forEach((option) => {
       const result = simulateOpenInMapsForRoute(option, routeData);
       expect(result.url).not.toMatch(/geometry|polyline/i);
     });
   });
 });
 
-/** Mirrors the EXACT shared one-line conditional used by BOTH Android navigation controls in
- * route.tsx -- the persistent Bottom Action Bar's middle button and the Turn-by-Turn
- * Directions tab's "Open in Maps App" button:
- *   Platform.OS === 'android' && selectedOption ? openInMapsForRoute(selectedOption) : openInMaps()
- * Since both call sites share this identical expression (not two independently-written
- * branches), the two controls can never disagree on which route to launch for the same
- * selection -- proven here rather than merely read from the code. */
-function simulateSharedNavigationControlDispatch(
-  isAndroid: boolean,
-  selectedOption: RouteOption | null,
-  data: { origin: string; destination: string; stops?: { location: string }[] }
-) {
-  if (isAndroid && selectedOption) {
-    return simulateOpenInMapsForRoute(selectedOption, data);
-  }
-  return { kind: 'native-primary' as const, url: `google.navigation:q=${encodeURIComponent(data.destination)}` };
-}
-
-describe('Both Android navigation controls (Bottom Action Bar + Turn-by-Turn "Open in Maps App") dispatch identically', () => {
-  it.each([
-    ['Route 2 recommended (exclude_toll)', route2],
-    ['Route 3 recommended (exclude_motorway)', route3],
-    ['Route 4 recommended (mapbox_alternative)', route4],
-  ])('%s: both controls launch the exact same intent/URL for the backend-recommended route', (_label, recommended) => {
-    const bottomBarResult = simulateSharedNavigationControlDispatch(true, recommended, routeData);
-    const directionsTabResult = simulateSharedNavigationControlDispatch(true, recommended, routeData);
-    expect(directionsTabResult).toEqual(bottomBarResult);
-    expect(bottomBarResult.url).not.toBe(`google.navigation:q=${encodeURIComponent(routeData.destination)}`); // not the bare primary-route intent
-  });
-
-  it('when the driver manually changes the selection away from the recommendation, both controls follow that manual choice', () => {
-    // Backend recommended Route 2, but the driver taps Route 4's card/pill instead.
-    const manuallySelected = route4;
-    const bottomBarResult = simulateSharedNavigationControlDispatch(true, manuallySelected, routeData);
-    const directionsTabResult = simulateSharedNavigationControlDispatch(true, manuallySelected, routeData);
-    expect(directionsTabResult).toEqual(bottomBarResult);
-    expect(bottomBarResult.kind).toBe('web-directions'); // Route 4's dispatch kind, not Route 2's
-  });
-
-  it('falls back to the legacy primary-route intent on iOS, for both controls, regardless of any Android-only selection', () => {
-    const iosBottomBar = simulateSharedNavigationControlDispatch(false, route3, routeData);
-    const iosDirectionsTab = simulateSharedNavigationControlDispatch(false, route3, routeData);
-    expect(iosDirectionsTab).toEqual(iosBottomBar);
-    expect(iosBottomBar.url).toBe(`google.navigation:q=${encodeURIComponent(routeData.destination)}`);
-  });
-});

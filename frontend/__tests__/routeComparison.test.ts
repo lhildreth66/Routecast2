@@ -10,6 +10,7 @@ import {
   buildNavigationWaypoints,
   buildGoogleMapsDirectionsUrl,
   getMapsAvoidParam,
+  isCurrentLocationOrigin,
   getRecommendedOption,
   getRecommendationReason,
   getOtherOptions,
@@ -412,6 +413,48 @@ describe('buildGoogleMapsDirectionsUrl', () => {
   it('preserves a required stop address alongside lat,lng shaping points, in order', () => {
     const url = buildGoogleMapsDirectionsUrl('A', 'B', ['123 Main St, Springfield', '1.5,2.5']);
     expect(url).toContain('waypoints=123+Main+St%2C+Springfield%7C1.5%2C2.5');
+  });
+
+  it('includes an explicit origin for a remote-origin trip rather than omitting it (the exact Marengo -> Cedar Rapids navigation handoff bug)', () => {
+    const url = buildGoogleMapsDirectionsUrl('Marengo, Iowa', 'Cedar Rapids, Iowa', []);
+    expect(url).toContain('origin=Marengo%2C+Iowa');
+    expect(url).toContain('destination=Cedar+Rapids%2C+Iowa');
+  });
+
+  it('omits the origin param entirely when origin is null, letting Google Maps fall back to real GPS (the only case that should ever do so)', () => {
+    const url = buildGoogleMapsDirectionsUrl(null, 'Key West, FL', []);
+    expect(url).not.toContain('origin=');
+    expect(url).toContain('destination=Key+West%2C+FL');
+  });
+
+  it('adds a comma-separated avoid param alongside an explicit origin, without ever substituting a destination-only intent', () => {
+    const url = buildGoogleMapsDirectionsUrl('Tampa, FL', 'Key West, FL', [], ['tolls']);
+    expect(url).toContain('origin=Tampa%2C+FL');
+    expect(url).toContain('destination=Key+West%2C+FL');
+    expect(url).toContain('avoid=tolls');
+  });
+
+  it('properly encodes addresses with spaces/commas and raw lat,lng coordinate waypoints', () => {
+    const url = buildGoogleMapsDirectionsUrl('123 Main St, Springfield, IL', '456 Oak Ave, Peoria, IL', ['40.123456,-89.654321']);
+    expect(url).toContain('origin=123+Main+St%2C+Springfield%2C+IL');
+    expect(url).toContain('destination=456+Oak+Ave%2C+Peoria%2C+IL');
+    expect(url).toContain('waypoints=40.123456%2C-89.654321');
+  });
+});
+
+describe('isCurrentLocationOrigin', () => {
+  it('recognizes the "Current Location" and "My Location" sentinels, case/whitespace-insensitively', () => {
+    expect(isCurrentLocationOrigin('Current Location')).toBe(true);
+    expect(isCurrentLocationOrigin('  current location  ')).toBe(true);
+    expect(isCurrentLocationOrigin('MY LOCATION')).toBe(true);
+  });
+
+  it('never treats a real entered address as the current-location sentinel', () => {
+    expect(isCurrentLocationOrigin('Marengo, Iowa')).toBe(false);
+    expect(isCurrentLocationOrigin('Tampa, FL')).toBe(false);
+    expect(isCurrentLocationOrigin('')).toBe(false);
+    expect(isCurrentLocationOrigin(null)).toBe(false);
+    expect(isCurrentLocationOrigin(undefined)).toBe(false);
   });
 });
 
