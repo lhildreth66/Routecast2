@@ -68,7 +68,7 @@ describe('RecommendedRouteSection — actual rendered output for Tampa -> Key We
           recommended={recommended}
           weatherReroute={weatherReroute}
           hasAlternates={hasAlternates}
-          onOpenAdvanced={() => {}}
+          onOpenRouteMap={() => {}}
         />
       );
     });
@@ -83,7 +83,7 @@ describe('RecommendedRouteSection — actual rendered output for Tampa -> Key We
     expect(flatText).toContain('219 mi');
     expect(flatText).toContain('4h 18m');
     expect(allText).toContain('No alternate route showed a confirmed weather-risk improvement, so this is the quickest practical eligible route for this trip.');
-    expect(allText).toContain('Advanced: View All Route Options');
+    expect(allText).toContain('View Recommended Route Map');
     expect(allText).not.toContain('Current Route');
     expect(allText).not.toMatch(/See Other Options/);
     expect(allText).not.toMatch(/Route \d\b/); // no "Route 2"/"Route 3"/"Route 4" card labels anywhere
@@ -110,7 +110,7 @@ describe('RecommendedRouteSection — actual rendered output for Tampa -> Key We
           recommended={recommended}
           weatherReroute={weatherReroute}
           hasAlternates={options.length > 1}
-          onOpenAdvanced={() => {}}
+          onOpenRouteMap={() => {}}
         />
       );
     });
@@ -125,18 +125,18 @@ describe('RecommendedRouteSection — actual rendered output for Tampa -> Key We
     expect(allText).not.toMatch(/See Other Options/);
   });
 
-  it('never shows the "Advanced" link when there are no alternatives to compare', () => {
+  it('always shows the "View Recommended Route Map" link, even when there are no alternatives to compare', () => {
     const options = buildRouteOptions({ route_geometry: 'only_geom', total_distance_miles: 219, total_duration_minutes: 258 });
     const recommended = getRecommendedOption(options, null)!;
 
     let tree!: renderer.ReactTestRenderer;
     act(() => {
       tree = renderer.create(
-        <RecommendedRouteSection recommended={recommended} weatherReroute={null} hasAlternates={false} onOpenAdvanced={() => {}} />
+        <RecommendedRouteSection recommended={recommended} weatherReroute={null} hasAlternates={false} onOpenRouteMap={() => {}} />
       );
     });
     const allText = extractText(tree.toJSON()).join(' | ');
     expect(allText).toContain('This is the only available route for this trip.');
-    expect(allText).not.toContain('Advanced: View All Route Options');
+    expect(allText).toContain('View Recommended Route Map');
   });
 });

@@ -28,15 +28,13 @@ import {
   buildGoogleMapsDirectionsUrl,
   getMapsAvoidParam,
   getRecommendedOption,
-  getRouteLabel,
   getNavigationButtonLabel,
   decodePolyline,
-  ROUTE_COLORS,
   RouteOption,
   RouteGeometryOption,
   WeatherRerouteAssessment,
 } from './utils/routeComparison';
-import RouteComparisonMap from './components/RouteComparisonMap';
+import RecommendedRouteMap from './components/RecommendedRouteMap';
 import RecommendedRouteSection from './components/RecommendedRouteSection';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
@@ -458,7 +456,6 @@ export default function RouteScreen() {
 
   // Compare Routes (Android-only; route.tsx's existing screen/state is otherwise untouched)
   const [showCompareRoutes, setShowCompareRoutes] = useState(false);
-  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const routeOptions: RouteOption[] = useMemo(
     () => (routeData ? buildRouteOptions(routeData) : []),
     [routeData]
@@ -468,18 +465,6 @@ export default function RouteScreen() {
     () => getRecommendedOption(routeOptions, routeData?.weather_reroute),
     [routeOptions, routeData?.weather_reroute]
   );
-  const selectedOption = routeOptions[selectedRouteIndex] ?? recommendedOption;
-
-  // Initialize/re-initialize the selection to the backend-recommended route whenever a NEW
-  // trip's routeOptions/recommendedOption are computed (routeData changed) — recommendedOption
-  // and routeOptions are memoized off routeData, so their object identity only changes on a
-  // genuinely new trip, never just because the driver tapped a different card/pill while
-  // viewing the SAME trip. This must never clobber a deliberate in-trip selection.
-  useEffect(() => {
-    if (!recommendedOption) return;
-    const idx = routeOptions.indexOf(recommendedOption);
-    if (idx !== -1) setSelectedRouteIndex(idx);
-  }, [recommendedOption, routeOptions]);
 
 
   useEffect(() => {
@@ -742,19 +727,19 @@ export default function RouteScreen() {
         </View>
       </View>
 
-      {/* Route Map Modal — Android only. A map-focused view of the same route options shown
-          below; purely a visual selection aid (tap a line/marker or a numbered pill), never a
-          second source of truth. Selecting here updates the exact same selectedRouteIndex the
-          main screen's card/button already read/write — no separate state, no second Navigate
-          button. Selecting a route here never overwrites routeData itself. */}
-      {Platform.OS === 'android' && showCompareRoutes && (
+      {/* View Recommended Route Map — Android only. Shows ONLY the recommended route: no other
+          route lines, no numbered pills, no tap-to-select controls. RouteCast keeps evaluating
+          every alternative internally, but this view (like the default results screen) never
+          displays them — it exists purely so the driver can see the recommended path, start/
+          end points, and relevant weather-warning areas on a map. */}
+      {Platform.OS === 'android' && showCompareRoutes && recommendedOption && (
         <Modal transparent animationType="slide">
           <View style={styles.radarModalOverlay}>
             <View style={styles.radarModalContent}>
               <View style={styles.radarHeader}>
                 <View style={styles.radarHeaderLeft}>
                   <Ionicons name="map-outline" size={24} color="#60a5fa" />
-                  <Text style={styles.radarTitle}>Route Map</Text>
+                  <Text style={styles.radarTitle}>Recommended Route Map</Text>
                 </View>
                 <TouchableOpacity onPress={() => setShowCompareRoutes(false)}>
                   <Ionicons name="close" size={28} color="#fff" />
@@ -762,30 +747,7 @@ export default function RouteScreen() {
               </View>
 
               <View style={styles.compareMapWrapFull}>
-                <RouteComparisonMap
-                  routes={routeOptions}
-                  selectedIndex={selectedRouteIndex}
-                  onSelectRoute={(idx) => setSelectedRouteIndex(idx)}
-                />
-              </View>
-
-              <View style={styles.routePillRow}>
-                {routeOptions.map((option, idx) => (
-                  <TouchableOpacity
-                    key={option.index}
-                    style={[
-                      styles.routePillButton,
-                      { borderColor: ROUTE_COLORS[idx] || '#6b7280' },
-                      selectedRouteIndex === idx && { backgroundColor: ROUTE_COLORS[idx] || '#6b7280' },
-                    ]}
-                    onPress={() => setSelectedRouteIndex(idx)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: selectedRouteIndex === idx }}
-                    accessibilityLabel={getRouteLabel(option, routeOptions, recommendedOption)}
-                  >
-                    <Text style={styles.routePillButtonText}>{idx + 1}</Text>
-                  </TouchableOpacity>
-                ))}
+                <RecommendedRouteMap route={recommendedOption} />
               </View>
             </View>
           </View>
@@ -939,15 +901,16 @@ export default function RouteScreen() {
         {/* Recommended Route — Android only, shown first regardless of active tab, so the
             driver sees ONE recommendation immediately, never a list of alternatives to
             compare themselves. RecommendedRouteSection is a small, dependency-free component
-            (no advisory expand/collapse, no per-route-type labels) — the full comparison view
-            (map + all routes) is only ever reached via its "Advanced" link, never shown by
-            default. Lives inside this ScrollView so it can never push tabs/content off-screen. */}
+            (no advisory expand/collapse, no per-route-type labels) — "View Recommended Route
+            Map" below shows ONLY this same route on a map, never the other internally-
+            calculated alternatives. Lives inside this ScrollView so it can never push
+            tabs/content off-screen. */}
         {Platform.OS === 'android' && recommendedOption && (
           <RecommendedRouteSection
             recommended={recommendedOption}
             weatherReroute={routeData.weather_reroute}
             hasAlternates={hasAlternates}
-            onOpenAdvanced={() => setShowCompareRoutes(true)}
+            onOpenRouteMap={() => setShowCompareRoutes(true)}
           />
         )}
 
@@ -1107,7 +1070,7 @@ export default function RouteScreen() {
           <View style={styles.directionsTab}>
             <TouchableOpacity
               style={styles.openMapsBtn}
-              onPress={() => (Platform.OS === 'android' && selectedOption ? openInMapsForRoute(selectedOption) : openInMaps())}
+              onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
             >
               <Ionicons name="navigate" size={20} color="#fff" />
               <Text style={styles.openMapsText}>Open in Maps App</Text>
@@ -1159,14 +1122,12 @@ export default function RouteScreen() {
       </ScrollView>
 
       {/* Bottom Action Bar — the ONE persistent, always-visible navigation control in the
-          whole screen. On Android (with Compare Routes data available), the middle button
-          reads/launches whichever route is currently selected (the recommendation by
-          default, or whatever the driver deliberately picked) via the exact same
-          openInMapsForRoute/getNavigationButtonLabel logic used above — this is a deliberate
-          merge, not a second button, so Android never shows two navigate controls. iOS (and
-          Android with no Compare Routes data at all) keeps the original, unchanged
-          "Start Navigation" behavior for the primary route. */}
-      {Platform.OS === 'android' && selectedOption && selectedRouteIndex !== 0 && (
+          whole screen. On Android, the middle button always reads/launches the backend's
+          recommended route (there is no manual route selection left anywhere in the UI —
+          the old multi-route map/pill-selection interface was removed, so this can never
+          diverge from what the Recommended Route card/map show). iOS keeps the original,
+          unchanged "Start Navigation" behavior for the primary route. */}
+      {Platform.OS === 'android' && recommendedOption && recommendedOption.index !== 0 && (
         <Text style={styles.compareCaveatText}>
           Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
         </Text>
@@ -1178,12 +1139,12 @@ export default function RouteScreen() {
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.navBtn}
-          onPress={() => (Platform.OS === 'android' && selectedOption ? openInMapsForRoute(selectedOption) : openInMaps())}
+          onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
         >
           <Ionicons name="navigate" size={24} color="#fff" />
           <Text style={styles.navText}>
-            {Platform.OS === 'android' && selectedOption
-              ? getNavigationButtonLabel(selectedOption, routeOptions, recommendedOption)
+            {Platform.OS === 'android' && recommendedOption
+              ? getNavigationButtonLabel(recommendedOption, routeOptions, recommendedOption)
               : 'Start Navigation'}
           </Text>
         </TouchableOpacity>
@@ -1952,28 +1913,6 @@ const styles = StyleSheet.create({
   // Compare Routes styles
   compareMapWrapFull: {
     flex: 1,
-  },
-  routePillRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    backgroundColor: '#27272a',
-  },
-  routePillButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 2,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  routePillButtonText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 15,
   },
   compareCaveatText: {
     color: '#a1a1aa',

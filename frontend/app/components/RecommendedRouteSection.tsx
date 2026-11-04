@@ -20,10 +20,12 @@ function formatDuration(minutes: number): string {
 interface RecommendedRouteSectionProps {
   recommended: RouteOption;
   weatherReroute: WeatherRerouteAssessment | null | undefined;
-  /** Whether any other route options exist at all — gates the "Advanced" link. */
+  /** Whether any other route options exist at all — only affects the reason text (e.g. "only
+   * available route" vs. "quickest practical eligible route"), never gates the map link. */
   hasAlternates: boolean;
-  /** Opens the optional, deliberately-secondary advanced comparison view (map + route picker). */
-  onOpenAdvanced: () => void;
+  /** Opens the single-route "View Recommended Route Map" view. Always available — showing the
+   * recommended route's own map/weather overlay is useful even when there are no alternatives. */
+  onOpenRouteMap: () => void;
 }
 
 /** The ONE prominent recommendation shown on the default Android results screen — no per-route
@@ -36,7 +38,7 @@ export default function RecommendedRouteSection({
   recommended,
   weatherReroute,
   hasAlternates,
-  onOpenAdvanced,
+  onOpenRouteMap,
 }: RecommendedRouteSectionProps) {
   const { risk } = recommended;
   const exposureMiles = getRouteExposureMiles(risk);
@@ -68,16 +70,14 @@ export default function RecommendedRouteSection({
         </Text>
       )}
 
-      {hasAlternates && (
-        <TouchableOpacity
-          style={styles.advancedLink}
-          onPress={onOpenAdvanced}
-          accessibilityRole="button"
-        >
-          <Text style={styles.advancedLinkText}>Advanced: View All Route Options</Text>
-          <Ionicons name="chevron-forward" size={14} color="#71717a" />
-        </TouchableOpacity>
-      )}
+      <TouchableOpacity
+        style={styles.advancedLink}
+        onPress={onOpenRouteMap}
+        accessibilityRole="button"
+      >
+        <Text style={styles.advancedLinkText}>View Recommended Route Map</Text>
+        <Ionicons name="chevron-forward" size={14} color="#71717a" />
+      </TouchableOpacity>
     </View>
   );
 }
