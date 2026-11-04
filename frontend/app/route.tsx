@@ -22,6 +22,7 @@ import { format, parseISO } from 'date-fns';
 import axios from 'axios';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
+import { getActionBarBottomPadding } from './utils/layoutInsets';
 import {
   buildRouteOptions,
   buildNavigationWaypoints,
@@ -818,38 +819,53 @@ export default function RouteScreen() {
       )}
 
       {/* Features Row */}
-      <View style={styles.proFeaturesRow}>
+      <View style={[styles.proFeaturesRow, Platform.OS === 'android' && styles.proFeaturesRowAndroid]}>
         {/* Boondockers */}
         <TouchableOpacity 
-          style={styles.proFeatureCard}
+          style={[styles.proFeatureCard, Platform.OS === 'android' && styles.proFeatureCardAndroid]}
           onPress={() => router.push('/boondockers')}
         >
-          <View style={[styles.proFeatureIcon, { backgroundColor: '#8b4513' }]}>
-            <Ionicons name="bonfire" size={20} color="#fff" />
+          <View style={[styles.proFeatureIcon, Platform.OS === 'android' && styles.proFeatureIconAndroid, { backgroundColor: '#8b4513' }]}>
+            <Ionicons name="bonfire" size={Platform.OS === 'android' ? 16 : 20} color="#fff" />
           </View>
-          <Text style={styles.proFeatureTitle}>Boondockers</Text>
+          <Text
+            style={[styles.proFeatureTitle, Platform.OS === 'android' && styles.proFeatureTitleAndroid]}
+            numberOfLines={2}
+          >
+            Boondockers
+          </Text>
         </TouchableOpacity>
 
         {/* Tractor Trailer */}
         <TouchableOpacity 
-          style={styles.proFeatureCard}
+          style={[styles.proFeatureCard, Platform.OS === 'android' && styles.proFeatureCardAndroid]}
           onPress={() => router.push('/tractor-trailer')}
         >
-          <View style={[styles.proFeatureIcon, { backgroundColor: '#3b82f6' }]}>
-            <Ionicons name="bus" size={20} color="#fff" />
+          <View style={[styles.proFeatureIcon, Platform.OS === 'android' && styles.proFeatureIconAndroid, { backgroundColor: '#3b82f6' }]}>
+            <Ionicons name="bus" size={Platform.OS === 'android' ? 16 : 20} color="#fff" />
           </View>
-          <Text style={styles.proFeatureTitle}>Tractor Trailer</Text>
+          <Text
+            style={[styles.proFeatureTitle, Platform.OS === 'android' && styles.proFeatureTitleAndroid]}
+            numberOfLines={2}
+          >
+            Tractor Trailer
+          </Text>
         </TouchableOpacity>
 
         {/* How To Use */}
         <TouchableOpacity 
-          style={styles.proFeatureCard}
+          style={[styles.proFeatureCard, Platform.OS === 'android' && styles.proFeatureCardAndroid]}
           onPress={() => router.push('/how-to-use')}
         >
-          <View style={[styles.proFeatureIcon, { backgroundColor: '#8b5cf6' }]}>
-            <Ionicons name="help-circle" size={20} color="#fff" />
+          <View style={[styles.proFeatureIcon, Platform.OS === 'android' && styles.proFeatureIconAndroid, { backgroundColor: '#8b5cf6' }]}>
+            <Ionicons name="help-circle" size={Platform.OS === 'android' ? 16 : 20} color="#fff" />
           </View>
-          <Text style={styles.proFeatureTitle}>How To Use</Text>
+          <Text
+            style={[styles.proFeatureTitle, Platform.OS === 'android' && styles.proFeatureTitleAndroid]}
+            numberOfLines={2}
+          >
+            How To Use
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -1132,7 +1148,7 @@ export default function RouteScreen() {
           Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
         </Text>
       )}
-      <View style={styles.actionBar}>
+      <View style={[styles.actionBar, Platform.OS === 'android' ? { paddingBottom: getActionBarBottomPadding(insets.bottom) } : {}]}>
         <TouchableOpacity style={styles.actionBtn} onPress={shareRoute}>
           <Ionicons name="share-outline" size={22} color="#fff" />
           <Text style={styles.actionText}>Share</Text>
@@ -2097,6 +2113,14 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 8,
   },
+  // Android-only compacting (smaller tap-safe padding/icon/font) to fix "Boondockers" wrapping
+  // awkwardly on narrower Android widths and to use vertical space more efficiently — iOS keeps
+  // the original proFeaturesRow/proFeatureCard/proFeatureIcon/proFeatureTitle values untouched.
+  proFeaturesRowAndroid: {
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 6,
+  },
   proFeatureCard: {
     flex: 1,
     backgroundColor: '#1a1a1a',
@@ -2106,6 +2130,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#27272a',
   },
+  proFeatureCardAndroid: {
+    padding: 8,
+  },
   proFeatureIcon: {
     width: 40,
     height: 40,
@@ -2114,11 +2141,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
+  proFeatureIconAndroid: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginBottom: 6,
+  },
   proFeatureTitle: {
     color: '#fff',
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  proFeatureTitleAndroid: {
+    // 12 (down just 1pt from the original 13, not the overly-conservative 11 tried first) is
+    // the largest size that keeps "Boondockers" — the longest single word among the three
+    // labels — comfortably on one line given the reduced card padding/gap above; "Tractor
+    // Trailer"/"How To Use" never needed shrinking at all, so this stays as close to the
+    // original size as the actual constraint (Boondockers) requires, not shrunk further.
+    fontSize: 12,
+    lineHeight: 15,
   },
   // Bridge Height Hazards Tab Styles
   bridgesTab: {},
