@@ -158,7 +158,7 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
         body = render_overview(APPS, PRODUCT_TYPES)
         css += PORTFOLIO_CSS
     elif selected in ("amazon-kdp", "youtube-content"):
-        title = APPS[selected][0]
+        title = APPS[selected][0] + " Dashboard"
         subtitle = APPS[selected][2] + " · private owner reports"
         body = render_kdp(csrf) if selected == "amazon-kdp" else render_youtube(period)
     else:
