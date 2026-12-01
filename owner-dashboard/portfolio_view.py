@@ -9,12 +9,13 @@ import revenuecat_view as rc
 import endoscopy_view as endo
 import google_ads_view as ads
 import play_earnings as play
+from publishing_view import portfolio_snapshot
 
 ORDER = ("routecast","emergent-vpn","endoscopy-nurse-pro","simple-background-remover",
-         "hildreth-technology","medpolicyref","patriot-news-us","tikhooks2")
+         "hildreth-technology","medpolicyref","patriot-news-us","tikhooks2","amazon-kdp","youtube-content")
 MARKS = {"routecast":"RC","emergent-vpn":"EV","endoscopy-nurse-pro":"EN",
          "simple-background-remover":"SB","hildreth-technology":"HT","medpolicyref":"MP",
-         "patriot-news-us":"PN","tikhooks2":"TK"}
+         "patriot-news-us":"PN","tikhooks2":"TK","amazon-kdp":"KP","youtube-content":"YT"}
 _ROUTE = None
 _LOCK = Lock()
 
@@ -44,6 +45,8 @@ def integer(value):
         return None
 
 def snapshot(product):
+    if product in ('amazon-kdp','youtube-content'):
+        return portfolio_snapshot(product)
     metrics, sources = [], []
     def add(label, value):
         v=integer(value)
@@ -126,7 +129,7 @@ def render_overview(apps, product_types):
     configured_count=sum(bool(sources) for _,sources in snapshots.values())
     observed=sum(bool(metrics) for metrics,_ in snapshots.values())
     summary="".join(f'<section class="tile"><small>{label}</small><strong>{value}</strong><span>{note}</span></section>'
-        for label,value,note in (("Portfolio products",total,"Apps and websites"),("Reporting configured",configured_count,"At least one configured source"),("Recent data available",observed,"In-memory snapshots within five minutes")))
+        for label,value,note in (("Portfolio products",total,"Apps, websites, publishing and video"),("Reporting configured",configured_count,"At least one configured source"),("Recent data available",observed,"In-memory snapshots within five minutes")))
     def card(key):
         name,status,category=apps[key]
         metrics,sources=snapshots[key]
@@ -141,7 +144,7 @@ def render_overview(apps, product_types):
                 f'<div class="portfolio-metrics">{metric_rows}</div><div class="portfolio-sources"><b>Reporting sources</b><br>{html.escape(source_text)}</div>'
                 f'<a class="portfolio-open" href="/apps/{key}" aria-label="Open {html.escape(name,quote=True)} dashboard">View dashboard <span aria-hidden="true">→</span></a></article>')
     groups=[]
-    for title,keys in (("Mobile applications",ORDER[:4]),("Websites & SaaS",ORDER[4:])):
+    for title,keys in (("Mobile applications",ORDER[:4]),("Websites & SaaS",ORDER[4:8]),("Publishing & video content",ORDER[8:])):
         groups.append('<section class="portfolio-group"><h2>'+title+'</h2><div class="portfolio-grid">'+''.join(card(k) for k in keys)+'</div></section>')
     return ('<p class="portfolio-intro">Your business at a glance. Select a product for detailed customer, traffic, subscription or advertising reports. Figures below use recent existing report snapshots; this overview does not launch additional API requests.</p>'
             '<div class="portfolio-summary">'+summary+'</div>'+''.join(groups)+
