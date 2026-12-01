@@ -76,7 +76,7 @@ def youtube_report(period="30"):
         return cached[1]
     token = refresh_token()
     channel_data = api("https://www.googleapis.com/youtube/v3/channels",token,
-                       {"part":"snippet,statistics","mine":"true"})
+                       {"part":"snippet,statistics,contentDetails","mine":"true"})
     channels = channel_data.get("items",[])
     if len(channels) != 1:
         raise ValueError("Expected one authorized YouTube channel")
@@ -95,10 +95,17 @@ def youtube_report(period="30"):
     videos = api(url,token,dict(params,dimensions="video",sort="-views",maxResults=50))
     rows = videos.get("rows",[])
     video_meta = {}
-    if rows:
-        ids = ",".join(row[0] for row in rows)
-        v = api("https://www.googleapis.com/youtube/v3/videos",token,{"part":"snippet,statistics","id":ids})
-        video_meta = {item["id"]:item for item in v.get("items",[])}
+    # Include newly uploaded videos even if Analytics has not processed their views yet.
+    uploads = channel.get("contentDetails",{}).get("relatedPlaylists",{}).get("uploads")
+    recent = []
+    if uploads:
+        page = api("https://www.googleapis.com/youtube/v3/playlistItems",token,
+                   {"part":"contentDetails","playlistId":uploads,"maxResults":50})
+        recent = [item["contentDetails"]["videoId"] for item in page.get("items",[])]
+    ids = list(dict.fromkeys([row[0] for row in rows]+recent))
+    for i in range(0,len(ids),50):
+        v = api("https://www.googleapis.com/youtube/v3/videos",token,{"part":"snippet,statistics","id":",".join(ids[i:i+50])})
+        video_meta.update({item["id"]:item for item in v.get("items",[])})
     revenue = None
     if os.getenv("YOUTUBE_MONETARY") == "1":
         try:
@@ -134,7 +141,11 @@ def render_youtube(period="30"):
     for row in d["videos"]:
         ident=row[0]; item=d["meta"].get(ident,{})
         videos.append([item.get("snippet",{}).get("title",ident),row[1],row[2],row[3],row[4],item.get("statistics",{}).get("viewCount","—")])
-    return filters+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Requested '+esc(d["start"])+' to '+esc(d["end"])+' · Retrieved '+esc(d["stamp"])+'</p><div class="kpis">'+cards+'</div>'+panel("Videos by views (top 50 in period)",table(["Video","Views","Watch minutes","Avg. seconds","Likes","Lifetime views"],videos))+panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))+'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>'
+    reported={row[0] for row in d["videos"]}
+    for ident,item in d["meta"].items():
+        if ident not in reported:
+            videos.append([item.get("snippet",{}).get("title",ident),"—","—","—","—",item.get("statistics",{}).get("viewCount","—")])
+    return filters+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Requested '+esc(d["start"])+' to '+esc(d["end"])+' · Retrieved '+esc(d["stamp"])+'</p><div class="kpis">'+cards+'</div>'+panel("Videos (top 50 by period views plus recent uploads)",table(["Video","Views","Watch minutes","Avg. seconds","Likes","Lifetime views"],videos))+panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))+'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>'
 
 def normalized(v):
     return re.sub(r"[^a-z0-9]+"," ",str(v or "").lower()).strip()
@@ -221,6 +232,8 @@ def parse_report(raw, filename, kind, start, end):
                 raise ValueError("A report date is outside the declared range")
             item["day"]=day.isoformat()
         if kind=="orders":
+            if "day" not in item:
+                raise ValueError("Missing order date")
             item.update(paid=number(get("paid"),True),free=number(get("free"),True))
             if item["paid"]<0 or item["free"]<0:
                 raise ValueError("Negative order units")
@@ -311,7 +324,16 @@ def render_kdp(csrf=""):
     months=defaultdict(int)
     for day,count in daily.items():
         months[day[:7]]+=count
-    return registered+coverage+cards+panel("Book performance",table(["Title","ASIN/ISBN","Paid orders","Units sold","Refunds","Net units","Royalties"],rows))+panel("Daily paid orders",table(["Date","Paid orders"],sorted(daily.items(),reverse=True)))+panel("Monthly paid orders",table(["Month","Paid orders"],sorted(months.items(),reverse=True)))+panel("Orders by marketplace",table(["Marketplace","Paid orders"],sorted(markets.items())))+panel("Import Amazon reports",instructions+form)
+    per_title_month=defaultdict(int)
+    if orders:
+        for row in orders["rows"]:
+            per_title_month[(row["day"][:7],row["title"],row["asin"])]+=row["paid"]
+    royalty_month=defaultdict(Decimal)
+    if royalties:
+        for row in royalties["rows"]:
+            if "day" in row:
+                royalty_month[(row["day"][:7],row["title"],row["currency"])]+=Decimal(row["royalty"])
+    return registered+coverage+cards+panel("Book performance",table(["Title","ASIN/ISBN","Paid orders","Units sold","Refunds","Net units","Royalties"],rows))+panel("Daily paid orders",table(["Date","Paid orders"],sorted(daily.items(),reverse=True)))+panel("Monthly paid orders",table(["Month","Paid orders"],sorted(months.items(),reverse=True)))+panel("Monthly orders by title",table(["Month","Title","ASIN/ISBN","Paid orders"],[(*k,v) for k,v in sorted(per_title_month.items(),reverse=True)]))+panel("Monthly royalties by title (when royalty dates supplied)",table(["Month","Title","Currency","Reported royalties"],[(*k,str(v)) for k,v in sorted(royalty_month.items(),reverse=True)]))+panel("Orders by marketplace",table(["Marketplace","Paid orders"],sorted(markets.items())))+panel("Import Amazon reports",instructions+form)
 
 def portfolio_snapshot(product):
     with LOCK:
