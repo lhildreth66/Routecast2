@@ -20,6 +20,7 @@ from pymongo import MongoClient
 from openpyxl import load_workbook
 
 BOOKS = ("Little Cozy Escapes", "Mighty Machines Coloring Book")
+INITIAL_VIDEO_ID = "SEXedd-UnO4"
 YT_ENV = ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")
 YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly",
              "https://www.googleapis.com/auth/yt-analytics.readonly"]
@@ -102,10 +103,13 @@ def youtube_report(period="30"):
         page = api("https://www.googleapis.com/youtube/v3/playlistItems",token,
                    {"part":"contentDetails","playlistId":uploads,"maxResults":50})
         recent = [item["contentDetails"]["videoId"] for item in page.get("items",[])]
-    ids = list(dict.fromkeys([row[0] for row in rows]+recent))
+    ids = list(dict.fromkeys([INITIAL_VIDEO_ID]+[row[0] for row in rows]+recent))
     for i in range(0,len(ids),50):
         v = api("https://www.googleapis.com/youtube/v3/videos",token,{"part":"snippet,statistics","id":",".join(ids[i:i+50])})
         video_meta.update({item["id"]:item for item in v.get("items",[])})
+    # Reject authorization of a different channel, not merely a public video match.
+    if video_meta.get(INITIAL_VIDEO_ID, {}).get("snippet", {}).get("channelId") != channel["id"]:
+        raise ValueError("Authorized channel does not own the initial Booparoo Buddies video")
     revenue = None
     if os.getenv("YOUTUBE_MONETARY") == "1":
         try:
@@ -125,9 +129,9 @@ def render_youtube(period="30"):
     try:
         d = youtube_report(period)
     except Exception:
-        return filters+panel("YouTube reports unavailable",'<p>Check channel authorization, API access and quota. No zeroes are inferred.</p>')
+        return filters+panel("YouTube reports unavailable",'<p>Check that OAuth authorized the Booparoo Buddies channel that owns video SEXedd-UnO4, API access and quota. No zeroes are inferred.</p>')
     if d is None:
-        return filters+panel("Connect YouTube",'<p>Authorize your channel using read-only YouTube OAuth credentials. Once configured, this page retrieves real channel analytics on demand.</p>')
+        return filters+panel("Connect YouTube",'<p>Authorize Booparoo Buddies using read-only YouTube OAuth credentials. Once configured, this page retrieves real channel analytics on demand.</p>')
     totals=d["totals"]; stats=d["channel"].get("statistics",{})
     def val(k):
         return totals.get(k,"—")
@@ -145,7 +149,7 @@ def render_youtube(period="30"):
     for ident,item in d["meta"].items():
         if ident not in reported:
             videos.append([item.get("snippet",{}).get("title",ident),"—","—","—","—",item.get("statistics",{}).get("viewCount","—")])
-    return filters+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Requested '+esc(d["start"])+' to '+esc(d["end"])+' · Retrieved '+esc(d["stamp"])+'</p><div class="kpis">'+cards+'</div>'+panel("Videos (top 50 by period views plus recent uploads)",table(["Video","Views","Watch minutes","Avg. seconds","Likes","Lifetime views"],videos))+panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))+'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>'
+    return filters+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Requested '+esc(d["start"])+' to '+esc(d["end"])+' · Retrieved '+esc(d["stamp"])+'</p><div class="kpis">'+cards+'</div>'+panel("Videos (first Short, top 50 by period views and recent uploads)",table(["Video","Views","Watch minutes","Avg. seconds","Likes","Lifetime views"],videos))+panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))+'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>'
 
 def normalized(v):
     return re.sub(r"[^a-z0-9]+"," ",str(v or "").lower()).strip()
