@@ -1,0 +1,333 @@
+"""Read-only YouTube analytics and owner-imported KDP report snapshots."""
+import csv
+import html
+import io
+import json
+import os
+import re
+import zipfile
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from threading import Lock
+from time import monotonic
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request as GoogleRequest
+from pymongo import MongoClient
+from openpyxl import load_workbook
+
+BOOKS = ("Little Cozy Escapes", "Mighty Machines Coloring Book")
+YT_ENV = ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")
+YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly",
+             "https://www.googleapis.com/auth/yt-analytics.readonly"]
+CACHE = {}
+LOCK = Lock()
+MAX_UPLOAD = 8 * 1024 * 1024
+PERIODS = {"7": 7, "30": 30, "90": 90, "365": 365}
+SHEETS = {"orders": {"orders", "orders report"},
+          "royalties": {"paperback royalty", "paperback royalties", "royalties estimator", "royalties"}}
+
+def esc(v):
+    return html.escape(str(v), quote=True)
+
+def tile(label, value, detail):
+    return '<section class="tile"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong><span>'+esc(detail)+'</span></section>'
+
+def table(headers, rows):
+    if not rows:
+        return '<p>No rows returned for this report.</p>'
+    return '<div style="overflow:auto"><table style="border-collapse:collapse;width:100%;text-align:left"><thead><tr>'+''.join('<th style="padding:10px;border-bottom:1px solid #dce4ef">'+esc(h)+'</th>' for h in headers)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td style="padding:10px;border-bottom:1px solid #edf1f6">'+esc(c)+'</td>' for c in row)+'</tr>' for row in rows)+'</tbody></table></div>'
+
+def panel(title, body):
+    return '<section class="panel" style="margin-bottom:16px"><h2>'+esc(title)+'</h2>'+body+'</section>'
+
+def configured_youtube():
+    return all(os.getenv(key, "").strip() for key in YT_ENV)
+
+def api(url, token, params):
+    req = Request(url+"?"+urlencode(params), headers={"Authorization":"Bearer "+token, "Accept":"application/json"})
+    with urlopen(req, timeout=8) as response:
+        return json.load(response)
+
+def refresh_token():
+    scopes = YT_SCOPES + (["https://www.googleapis.com/auth/yt-analytics-monetary.readonly"] if os.getenv("YOUTUBE_MONETARY") == "1" else [])
+    credentials = Credentials(None, refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"],
+                              token_uri="https://oauth2.googleapis.com/token",
+                              client_id=os.environ["YOUTUBE_CLIENT_ID"], client_secret=os.environ["YOUTUBE_CLIENT_SECRET"],
+                              scopes=scopes)
+    transport = GoogleRequest()
+    def bounded(*args, **kwargs):
+        kwargs["timeout"] = 8
+        return transport(*args, **kwargs)
+    credentials.refresh(bounded)
+    return credentials.token
+
+def youtube_report(period="30"):
+    if period not in PERIODS:
+        raise ValueError("Invalid period")
+    if not configured_youtube():
+        return None
+    with LOCK:
+        cached = CACHE.get(("youtube", period))
+    if cached and monotonic()-cached[0] < 300:
+        return cached[1]
+    token = refresh_token()
+    channel_data = api("https://www.googleapis.com/youtube/v3/channels",token,
+                       {"part":"snippet,statistics","mine":"true"})
+    channels = channel_data.get("items",[])
+    if len(channels) != 1:
+        raise ValueError("Expected one authorized YouTube channel")
+    channel = channels[0]
+    expected = os.getenv("YOUTUBE_CHANNEL_ID","").strip()
+    if expected and channel["id"] != expected:
+        raise ValueError("Wrong YouTube channel")
+    end = date.today()
+    start = end - timedelta(days=PERIODS[period]-1)
+    metrics = "views,estimatedMinutesWatched,averageViewDuration,likes,subscribersGained,subscribersLost"
+    params = {"ids":"channel==MINE","startDate":start.isoformat(),"endDate":end.isoformat(),"metrics":metrics}
+    url = "https://youtubeanalytics.googleapis.com/v2/reports"
+    totals_report = api(url,token,params)
+    totals = dict(zip(metrics.split(","), totals_report["rows"][0])) if totals_report.get("rows") else {}
+    daily = api(url,token,dict(params, dimensions="day", sort="day",metrics="views,estimatedMinutesWatched"))
+    videos = api(url,token,dict(params,dimensions="video",sort="-views",maxResults=50))
+    rows = videos.get("rows",[])
+    video_meta = {}
+    if rows:
+        ids = ",".join(row[0] for row in rows)
+        v = api("https://www.googleapis.com/youtube/v3/videos",token,{"part":"snippet,statistics","id":ids})
+        video_meta = {item["id"]:item for item in v.get("items",[])}
+    revenue = None
+    if os.getenv("YOUTUBE_MONETARY") == "1":
+        try:
+            r = api(url,token,dict(params,metrics="estimatedRevenue",currency="USD"))
+            if r.get("rows"):
+                revenue = r["rows"][0][0]
+        except Exception:
+            pass
+    data = {"channel":channel,"totals":totals,"daily":daily.get("rows",[]),"videos":rows,"meta":video_meta,
+            "revenue":revenue,"start":start.isoformat(),"end":end.isoformat(),"stamp":datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    with LOCK:
+        CACHE[("youtube",period)] = (monotonic(),data)
+    return data
+
+def render_youtube(period="30"):
+    filters = '<p>'+ " · ".join('<a href="/apps/youtube-content?period='+p+'">'+p+' days</a>' for p in PERIODS)+'</p>'
+    try:
+        d = youtube_report(period)
+    except Exception:
+        return filters+panel("YouTube reports unavailable",'<p>Check channel authorization, API access and quota. No zeroes are inferred.</p>')
+    if d is None:
+        return filters+panel("Connect YouTube",'<p>Authorize your channel using read-only YouTube OAuth credentials. Once configured, this page retrieves real channel analytics on demand.</p>')
+    totals=d["totals"]; stats=d["channel"].get("statistics",{})
+    def val(k):
+        return totals.get(k,"—")
+    cards = "".join(tile(label,value,detail) for label,value,detail in [
+        ("Views",val("views"),"Selected period"),("Watch minutes",val("estimatedMinutesWatched"),"Selected period"),
+        ("Average view duration",val("averageViewDuration"),"Seconds"),("Likes",val("likes"),"Selected period"),
+        ("Subscribers gained",val("subscribersGained"),"Selected period"),("Subscribers lost",val("subscribersLost"),"Selected period"),
+        ("Channel subscribers",stats.get("subscriberCount","—") if not stats.get("hiddenSubscriberCount") else "—","Current channel count"),
+        ("Estimated revenue","—" if d["revenue"] is None else f"USD {d['revenue']:,.2f}","Not cash received")])
+    videos=[]
+    for row in d["videos"]:
+        ident=row[0]; item=d["meta"].get(ident,{})
+        videos.append([item.get("snippet",{}).get("title",ident),row[1],row[2],row[3],row[4],item.get("statistics",{}).get("viewCount","—")])
+    return filters+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Requested '+esc(d["start"])+' to '+esc(d["end"])+' · Retrieved '+esc(d["stamp"])+'</p><div class="kpis">'+cards+'</div>'+panel("Videos by views (top 50 in period)",table(["Video","Views","Watch minutes","Avg. seconds","Likes","Lifetime views"],videos))+panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))+'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>'
+
+def normalized(v):
+    return re.sub(r"[^a-z0-9]+"," ",str(v or "").lower()).strip()
+
+def source_rows(raw, filename, kind):
+    if not raw or len(raw)>MAX_UPLOAD:
+        raise ValueError("Report exceeds size limit or is empty")
+    if filename.lower().endswith(".csv"):
+        return list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
+    if not filename.lower().endswith(".xlsx"):
+        raise ValueError("Use the original CSV or XLSX report")
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if sum(f.file_size for f in archive.infolist()) > 80*1024*1024 or len(archive.infolist())>200:
+            raise ValueError("Workbook too large")
+    wb=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+    try:
+        matches=[s for s in wb.sheetnames if normalized(s) in SHEETS[kind]]
+        if len(matches)!=1:
+            if len(wb.sheetnames)!=1:
+                raise ValueError("Select a workbook with one recognized report sheet")
+            matches=wb.sheetnames
+        ws=wb[matches[0]]
+        if ws.max_row and ws.max_row>100000 or ws.max_column and ws.max_column>100:
+            raise ValueError("Workbook too large")
+        return list(ws.values)
+    finally:
+        wb.close()
+
+def parse_day(v):
+    if isinstance(v,datetime):
+        return v.date()
+    if isinstance(v,date):
+        return v
+    return date.fromisoformat(str(v).strip()[:10])
+
+def number(v,integer=False):
+    try:
+        n=Decimal(str(v).replace(",","").strip())
+    except (InvalidOperation,ValueError):
+        raise ValueError("Invalid numeric value")
+    if not n.is_finite() or abs(n)>Decimal("1000000000") or integer and n!=n.to_integral_value():
+        raise ValueError("Invalid numeric value")
+    return int(n) if integer else n
+
+def parse_report(raw, filename, kind, start, end):
+    if kind not in SHEETS:
+        raise ValueError("Invalid report type")
+    start,end=parse_day(start),parse_day(end)
+    if start>end or end>date.today() or (end-start).days>3660:
+        raise ValueError("Invalid report coverage")
+    rows=source_rows(raw,filename,kind)
+    aliases={"title":("title","book title"),"asin":("asin","asin isbn","isbn"),
+             "marketplace":("marketplace",),"day":("date","order date","royalty date"),
+             "paid":("paid units",),"free":("free units",),
+             "sold":("units sold",),"refunded":("units refunded",),"net":("net units sold",),
+             "currency":("currency",),"royalty":("royalty","royalties","total royalty","total royalties","estimated royalties","total earnings")}
+    required=("title","asin","marketplace","day","paid","free") if kind=="orders" else ("title","asin","marketplace","sold","refunded","net","currency","royalty")
+    indices=None; data=[]
+    for i,row in enumerate(rows[:15]):
+        labels=[normalized(c) for c in row]
+        ix={k:next((j for j,h in enumerate(labels) if h in names),None) for k,names in aliases.items()}
+        if all(ix[k] is not None for k in required):
+            indices=ix; data=rows[i+1:]; break
+    if indices is None:
+        raise ValueError("Report headers not recognized; use the official unmodified report")
+    result=[]
+    for row in data:
+        if not any(v is not None and str(v).strip() for v in row):
+            continue
+        def get(k):
+            j=indices[k]
+            return row[j] if j is not None and j<len(row) else None
+        ident=str(get("asin") or "").strip()
+        title=str(get("title") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9-]{10,20}",ident) or not title:
+            raise ValueError("Invalid title or ASIN/ISBN")
+        market=str(get("marketplace") or "").strip()
+        if not market or len(market)>100 or len(title)>500:
+            raise ValueError("Invalid marketplace or title")
+        item={"title":title,"asin":ident,"market":market}
+        if get("day") is not None:
+            day=parse_day(get("day"))
+            if not start<=day<=end:
+                raise ValueError("A report date is outside the declared range")
+            item["day"]=day.isoformat()
+        if kind=="orders":
+            item.update(paid=number(get("paid"),True),free=number(get("free"),True))
+            if item["paid"]<0 or item["free"]<0:
+                raise ValueError("Negative order units")
+        else:
+            item.update(sold=number(get("sold"),True),refunded=number(get("refunded"),True),net=number(get("net"),True))
+            if item["sold"]-item["refunded"]!=item["net"]:
+                raise ValueError("Net units mismatch")
+            cur=str(get("currency") or "").strip().upper()
+            if not re.fullmatch(r"[A-Z]{3}",cur):
+                raise ValueError("Invalid currency")
+            item.update(currency=cur,royalty=str(number(get("royalty"))))
+        result.append(item)
+    return {"kind":kind,"start":start.isoformat(),"end":end.isoformat(),"rows":result,
+            "stamp":datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+def kdp_configured():
+    return bool(os.getenv("KDP_MONGO_URI","").strip())
+
+def kdp_collection(client):
+    return client["hildreth_owner_publishing"]["kdp_report_snapshots"]
+
+def save_kdp(report):
+    if not kdp_configured():
+        raise ValueError("KDP storage is not configured")
+    if len(json.dumps(report).encode())>12*1024*1024:
+        raise ValueError("Report too large for storage")
+    with LOCK, MongoClient(os.environ["KDP_MONGO_URI"],serverSelectionTimeoutMS=3000,connectTimeoutMS=3000,socketTimeoutMS=5000) as client:
+        coll=kdp_collection(client)
+        previous=coll.find_one({"_id":report["kind"]},{"start":1,"end":1})
+        if previous and (report["start"]>previous["start"] or report["end"]<previous["end"]):
+            raise ValueError("New export must cover the complete previously imported date range")
+        coll.replace_one({"_id":report["kind"]},dict(report,_id=report["kind"]),upsert=True)
+        CACHE.pop("kdp",None)
+
+def kdp_reports():
+    if not kdp_configured():
+        return {}
+    with LOCK:
+        entry=CACHE.get("kdp")
+    if entry and monotonic()-entry[0]<300:
+        return entry[1]
+    with MongoClient(os.environ["KDP_MONGO_URI"],serverSelectionTimeoutMS=3000,connectTimeoutMS=3000,socketTimeoutMS=5000) as client:
+        reports={r["kind"]:r for r in kdp_collection(client).find({"_id":{"$in":["orders","royalties"]}})}
+    with LOCK:
+        CACHE["kdp"]=(monotonic(),reports)
+    return reports
+
+def kdp_summary(reports):
+    orders=reports.get("orders")
+    royalties=reports.get("royalties")
+    books={}
+    daily=defaultdict(int); markets=defaultdict(int); currencies=defaultdict(Decimal)
+    def record(row):
+        key=row["asin"]
+        return books.setdefault(key,{"title":row["title"],"paid":0,"sold":0,"refunds":0,"net":0,"amounts":defaultdict(Decimal)})
+    if orders:
+        for r in orders["rows"]:
+            b=record(r); b["paid"]+=r["paid"]
+            daily[r["day"]]+=r["paid"]; markets[r["market"]]+=r["paid"]
+    if royalties:
+        for r in royalties["rows"]:
+            b=record(r); b["sold"]+=r["sold"]; b["refunds"]+=r["refunded"]; b["net"]+=r["net"]
+            amount=Decimal(r["royalty"]); b["amounts"][r["currency"]]+=amount; currencies[r["currency"]]+=amount
+    return books,daily,markets,currencies
+
+def money(amounts):
+    return ", ".join(f"{c} {n:,.2f}" for c,n in sorted(amounts.items())) or "—"
+
+def render_kdp(csrf=""):
+    try:
+        reports=kdp_reports()
+    except Exception:
+        return panel("Publishing reports unavailable","<p>Check the dedicated KDP database connection.</p>")
+    orders=reports.get("orders"); royalties=reports.get("royalties")
+    books,daily,markets,currencies=kdp_summary(reports)
+    rows=[]
+    for ident,b in sorted(books.items(),key=lambda x:x[1]["title"]):
+        rows.append([b["title"],ident,b["paid"] if orders else "—",b["sold"] if royalties else "—",b["refunds"] if royalties else "—",b["net"] if royalties else "—",money(b["amounts"])])
+    registered="<p>Initial publishing titles: "+esc(" · ".join(BOOKS))+". Books are matched by ASIN/ISBN from the actual export; all future titles appear when reported.</p>"
+    cards='<div class="kpis">'+tile("Paid orders",sum(daily.values()) if orders else "—","Imported order report coverage")+tile("Net units sold",sum(b["net"] for b in books.values()) if royalties else "—","Imported royalty report coverage")+tile("Reported royalties",money(currencies),"Currencies kept separate; not payouts")+'</div>'
+    coverage="".join('<p>'+esc(k.title())+': '+esc(r["start"])+' to '+esc(r["end"])+' · imported '+esc(r["stamp"])+'</p>' for k,r in reports.items())
+    form=""
+    if kdp_configured() and csrf:
+        form='<form method="post" action="/apps/amazon-kdp/import" enctype="multipart/form-data"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><p><label>Report <select name="kind"><option value="orders">Orders report</option><option value="royalties">Paperback royalty report</option></select></label></p><p><label>Export start <input type="date" name="start" required></label> <label>Export end <input type="date" name="end" required></label></p><p><input type="file" name="file" accept=".csv,.xlsx" required></p><button class="refresh" type="submit">Import KDP report</button></form>'
+    else:
+        form='<p>Configure dedicated persistent KDP storage before importing.</p>'
+    instructions='<p>Export the complete history for all titles and marketplaces from Amazon KDP. Upload the original Orders report and a separate paperback royalty report. Each import replaces its previous full snapshot, rather than adding duplicate sales. Export date ranges must encompass prior coverage. Verify that both reports have matching coverage before comparing units. Amazon reports shipped print books, not pending orders. No live API is connected.</p>'
+    months=defaultdict(int)
+    for day,count in daily.items():
+        months[day[:7]]+=count
+    return registered+coverage+cards+panel("Book performance",table(["Title","ASIN/ISBN","Paid orders","Units sold","Refunds","Net units","Royalties"],rows))+panel("Daily paid orders",table(["Date","Paid orders"],sorted(daily.items(),reverse=True)))+panel("Monthly paid orders",table(["Month","Paid orders"],sorted(months.items(),reverse=True)))+panel("Orders by marketplace",table(["Marketplace","Paid orders"],sorted(markets.items())))+panel("Import Amazon reports",instructions+form)
+
+def portfolio_snapshot(product):
+    with LOCK:
+        if product=="youtube-content":
+            e=CACHE.get(("youtube","30"))
+            if e and monotonic()-e[0]<300:
+                t=e[1]["totals"]
+                return [(label,str(t[key])) for label,key in (("Views · 30 days","views"),("Watch minutes · 30 days","estimatedMinutesWatched")) if key in t],["YouTube Analytics"]
+            return [],["YouTube Analytics"] if configured_youtube() else []
+        e=CACHE.get("kdp")
+        if e and monotonic()-e[0]<300:
+            reports=e[1]; books,daily,markets,amounts=kdp_summary(reports)
+            metrics=[]
+            if "orders" in reports:
+                metrics.append(("Paid orders · imported coverage",str(sum(daily.values()))))
+            if amounts:
+                metrics.append(("Royalties · imported coverage",money(amounts)))
+            return metrics,["KDP report import"]
+        return [],["KDP report import"] if kdp_configured() else []
