@@ -7,7 +7,7 @@ import ipaddress
 import os
 import socket
 
-SECRET_PREFIXES = ("TIKHOOKS_", "ENDOSCOPY_", "ADMIN_API", "DASHBOARD_", "PLAY_", "GA4_", "RC_", "GOOGLE_", "GCLOUD", "CLOUDSDK_")
+SECRET_PREFIXES = ("TIKHOOKS_", "ENDOSCOPY_", "ADMIN_API", "DASHBOARD_", "PLAY_", "GA4_", "RC_", "GOOGLE_", "GCLOUD", "CLOUDSDK_", "YOUTUBE_", "KDP_")
 
 
 class NetworkBlocked(OSError):
