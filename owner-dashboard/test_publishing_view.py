@@ -42,7 +42,7 @@ class PublishingTests(unittest.TestCase):
             self.assertIn("Connect YouTube",p.render_youtube())
             body=dashboard.render_portfolio()
             self.assertIn(b"Amazon KDP Publishing",body)
-            self.assertIn(b"YouTube Content Analytics",body)
+            self.assertIn(b"Booparoo Buddies",body)
 
     def test_youtube_reads_channel_and_recent_video(self):
         responses=[
@@ -50,8 +50,8 @@ class PublishingTests(unittest.TestCase):
             {"rows":[[8,12,60,2,1,0]]},
             {"rows":[["2026-01-01",8,12]]},
             {"rows":[]},
-            {"items":[{"contentDetails":{"videoId":"video-test"}}]},
-            {"items":[{"id":"video-test","snippet":{"title":"<Kids video>"},"statistics":{"viewCount":"9"}}]}
+            {"items":[{"contentDetails":{"videoId":"SEXedd-UnO4"}}]},
+            {"items":[{"id":"SEXedd-UnO4","snippet":{"title":"<Kids video>","channelId":"channel-test"},"statistics":{"viewCount":"9"}}]}
         ]
         with patch.dict("os.environ",{"YOUTUBE_CLIENT_ID":"test","YOUTUBE_CLIENT_SECRET":"test","YOUTUBE_REFRESH_TOKEN":"test"}),patch.object(p,"refresh_token",return_value="test"),patch.object(p,"api",side_effect=responses) as api:
             result=p.render_youtube("30")
