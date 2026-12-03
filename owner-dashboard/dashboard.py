@@ -12,6 +12,7 @@ import secrets
 from urllib.parse import urlsplit, parse_qs
 from ga4_reports import report as ga4_report, PERIODS
 from web_view import render_web
+from live_map import realtime_countries, render_live_map
 from marketing_view import render_marketing
 from revenuecat_view import render_revenuecat
 from play_earnings import render_play
@@ -237,6 +238,11 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
             body = render_web(selected, web_data, period, web_error) + body
     elif selected != "portfolio":
         body = render_endoscopy(selected) + render_revenuecat(selected) + render_play(selected) + render_marketing(selected) + body
+    if selected == "hildreth-technology":
+        body = ('<section class="panel"><h2>Live website visitors</h2>'
+                '<p>Active visitors by country over the last 30 minutes.</p>'
+                '<iframe title="Live visitor map" src="/internal/live-visitor-map" '
+                'style="width:100%;height:390px;border:0"></iframe></section>') + body
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} | Hildreth Technologies</title>{HEAD}<style>{css}</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav></aside><main><header><div><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p></div></header>{body}<footer>Website product status is not confirmation of a live store listing. All customer metrics require authenticated source data. No sample figures appear in the owner console.</footer></main></div></body></html>""".encode("utf-8")
 
 def handler(key, password):
@@ -248,7 +254,8 @@ def handler(key, password):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            frame_policy = "frame-ancestors 'self'" if urlsplit(self.path).path == "/internal/live-visitor-map" else "frame-ancestors 'none'"
+            self.send_header("Content-Security-Policy", f"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; frame-src 'self'; {frame_policy}; base-uri 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
             if challenge:
                 self.send_header("WWW-Authenticate", 'Basic realm="Hildreth Technologies Owner"')
@@ -262,6 +269,12 @@ def handler(key, password):
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
                 return self.reply(401, b"Login required", True)
             parsed = urlsplit(self.path)
+            if parsed.path == "/internal/live-visitor-map":
+                try:
+                    report = realtime_countries()
+                except Exception:
+                    report = None
+                return self.reply(200, render_live_map(report))
             if parsed.path == "/":
                 return self.reply(200, render_portfolio())
             if not parsed.path.startswith("/apps/"):
