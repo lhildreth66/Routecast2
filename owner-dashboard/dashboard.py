@@ -9,6 +9,7 @@ import html
 import json
 import os
 import secrets
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, parse_qs
 from ga4_reports import report as ga4_report, PERIODS
 from web_view import render_web
@@ -21,6 +22,7 @@ from pwa import ASSETS, HEAD
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 URL = "https://routecast-backend.onrender.com/api/admin/stats"
@@ -114,6 +116,26 @@ def render_customers(key, page):
     with urlopen(request, timeout=20) as response:
         data = json.load(response)
 
+    recent_summary = ""
+    if page == 1:
+        threshold = datetime.now(timezone.utc) - timedelta(hours=72)
+        dates = []
+        for user in data["users"]:
+            try:
+                date = datetime.fromisoformat(user["created_at"].replace("Z", "+00:00"))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            dates.append(date)
+        recent = sum(date >= threshold for date in dates)
+        complete = data["total"] <= len(data["users"])
+        bound = "" if complete else "At least "
+        recent_summary = f"<p><strong>{bound}{recent:,}</strong> registrations dated in the last 72 hours"
+        if not complete:
+            recent_summary += " among the newest 25 accounts"
+        recent_summary += ".</p>"
+
     rows = []
     for user in data["users"]:
         values = (
@@ -142,6 +164,7 @@ nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
 </style></head><body><main>
 <a href="/apps/routecast">Back to RouteCast dashboard</a>
 <h1>RouteCast customers</h1>
+{recent_summary}
 <p>{data["total"]:,} registered accounts, newest first. Includes accounts without subscriptions.</p>
 <div class="table"><table aria-label="Registered RouteCast customers"><thead><tr>
 <th>Name</th><th>Email</th><th>Registered</th><th>Email verification</th><th>Subscription status</th>
@@ -187,7 +210,7 @@ def render(data=None, selected='routecast', include_reports=True):
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RouteCast Owner Dashboard</title>{HEAD}
 <style>
 *{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:#f3f6fb;color:#12243e;font:15px system-ui,sans-serif}}.layout{{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}}aside{{background:linear-gradient(170deg,#102b4e,#0c1e36);color:#fff;padding:26px 16px;border-right:1px solid #dce6f3}}.brand{{font-size:26px;font-weight:850;letter-spacing:-1px;margin:0 0 32px 10px}}.brand span{{color:#62c6ef}}nav{{display:grid;gap:6px}}nav a{{color:#e9f1ff;text-decoration:none;padding:12px;border-radius:9px;font-weight:600}}nav a.selected{{background:#1668dc;color:white}}nav a:hover{{background:#dceaff;color:#124eaa}}main{{padding:28px;max-width:1540px;width:100%;margin:auto;align-self:start}}header{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:22px}}h1{{font-size:clamp(24px,3vw,36px);letter-spacing:-.8px;margin:0}}h2{{font-size:19px;margin:0 0 18px}}p{{color:#53677b;line-height:1.55}}header p{{margin:5px 0 0}}.refresh{{background:#1668dc;color:white;padding:11px 16px;border-radius:9px;text-decoration:none;font-weight:650}}.kpis{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}}.tile,.panel{{background:white;border:1px solid #dce4ef;border-radius:12px;box-shadow:0 3px 10px #142d4d09;padding:19px;min-width:0}}.tile.accent{{background:#eaf2ff;border-color:#b7d3fa}}.tile h2{{overflow-wrap:anywhere}}.tile small{{color:#31465e;font-weight:650;font-size:13px}}.tile strong{{display:block;font-size:clamp(25px,3vw,34px);margin:8px 0;letter-spacing:-.5px;font-variant-numeric:tabular-nums}}.tile span{{font-size:12px;color:#61748b}}.columns{{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}}.chart{{display:flex;align-items:center;flex-wrap:wrap;gap:20px}}.ring{{width:160px;height:160px;border-radius:50%;display:grid;place-items:center;flex:none}}.ring-inner{{width:106px;height:106px;border-radius:50%;background:#fff;display:grid;align-content:center;text-align:center;font-size:12px;color:#61748b}}.ring-inner b{{font-size:24px;color:#12243e}}.legend{{flex:1;min-width:190px}}.legend-row{{display:flex;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid #edf1f6;font-size:12px}}.legend-row i{{width:10px;height:10px;border-radius:50%;flex:none}}.legend-row b{{margin-left:auto;white-space:nowrap}}.pending{{border:1px dashed #c9d8eb;border-radius:9px;padding:18px;background:#f8fafd;color:#52677c;line-height:1.6}}.status{{font-size:12px;letter-spacing:.03em;font-weight:650;color:#436688}}footer{{font-size:12px;color:#64758a;line-height:1.65;margin-top:18px}}@media(min-width:1500px){{.kpis{{grid-template-columns:repeat(6,minmax(0,1fr))}}}}@media(max-width:960px){{.layout{{grid-template-columns:1fr}}aside{{border-right:0;border-bottom:1px solid #dce6f3;padding:14px 18px}}.brand{{margin:0 0 8px}}nav{{display:flex;overflow:auto}}nav a{{white-space:nowrap}}main{{padding:18px}}}}@media(max-width:600px){{.columns{{grid-template-columns:1fr}}.kpis{{grid-template-columns:repeat(2,minmax(0,1fr))}}.tile,.panel{{padding:14px}}}}
-</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav><hr style="border:0;border-top:1px solid #dce6f3;margin:20px 0"><nav><a href="#overview">Overview</a><a href="#subscribers">Subscribers</a><a href="/apps/routecast?customers=1">Customers</a><a href="#usage">Usage</a><a href="#suggestions">Suggestions</a><a href="#trends">Trends</a><a href="#marketing">Advertising</a></nav></aside><main id="overview"><header><div><h1>RouteCast Owner Dashboard</h1><p>Private analytics and customer insights · <span class="status">{state}</span></p></div><a class="refresh" href="/apps/routecast">Refresh data</a></header><div class="kpis">{cards}</div><div class="columns"><section class="panel" id="subscribers"><h2>Subscriber Sources</h2><div class="chart"><div class="ring" style="background:{ring}"><div class="ring-inner"><b>{total_display}</b>Active account<br>breakdown</div></div><div class="legend">{legend}</div></div></section><section class="panel" id="usage"><h2>Most Used Features</h2><div class="pending">Feature tracking is not connected yet. Rankings will appear here once RouteCast starts receiving verified usage events. No example numbers are shown.</div></section></div><div class="columns"><section class="panel" id="suggestions"><h2>Recent Customer Suggestions</h2><div class="pending">The in-app suggestion form and private feedback inbox are planned. No customer suggestions have been collected through this dashboard yet.</div></section><section class="panel" id="trends"><h2>Recent Trends</h2><div class="pending">Historical subscriber growth, conversions, cancellations and app opens require event collection and reconciled subscription history.</div></section></div><div class="kpis">{extra}</div><div id="marketing">{render_marketing("routecast") if include_reports else ""}{render_play("routecast") if include_reports else ""}</div><footer>Backend snapshot: {stamp}<br>Counts reflect active account records in RouteCast, not independently verified paid transactions. Provider not identified is the positive difference between all active accounts and the four listed provider counts; independent database count queries can also differ during concurrent updates. Trials and grants are separate. Canceled-but-unexpired accounts may be omitted. Reconcile with Apple and Google before treating these as definitive paid counts.</footer></main></div></body></html>""".encode()
+</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav><hr style="border:0;border-top:1px solid #dce6f3;margin:20px 0"><nav><a href="#overview">Overview</a><a href="#subscribers">Subscribers</a><a href="/apps/routecast?customers=1">Customers</a><a href="#usage">Usage</a><a href="#suggestions">Suggestions</a><a href="#trends">Trends</a><a href="#marketing">Advertising</a></nav></aside><main id="overview"><header><div><h1>RouteCast Owner Dashboard</h1><p>Private analytics and customer insights · <span class="status">{state}</span></p></div><div><a class="refresh" href="/apps/routecast?customers=1">View Customers</a> <a class="refresh" href="/apps/routecast">Refresh data</a></div></header><div class="kpis">{cards}</div><div class="columns"><section class="panel" id="subscribers"><h2>Subscriber Sources</h2><div class="chart"><div class="ring" style="background:{ring}"><div class="ring-inner"><b>{total_display}</b>Active account<br>breakdown</div></div><div class="legend">{legend}</div></div></section><section class="panel" id="usage"><h2>Most Used Features</h2><div class="pending">Feature tracking is not connected yet. Rankings will appear here once RouteCast starts receiving verified usage events. No example numbers are shown.</div></section></div><div class="columns"><section class="panel" id="suggestions"><h2>Recent Customer Suggestions</h2><div class="pending">The in-app suggestion form and private feedback inbox are planned. No customer suggestions have been collected through this dashboard yet.</div></section><section class="panel" id="trends"><h2>Recent Trends</h2><div class="pending">Historical subscriber growth, conversions, cancellations and app opens require event collection and reconciled subscription history.</div></section></div><div class="kpis">{extra}</div><div id="marketing">{render_marketing("routecast") if include_reports else ""}{render_play("routecast") if include_reports else ""}</div><footer>Backend snapshot: {stamp}<br>Counts reflect active account records in RouteCast, not independently verified paid transactions. Provider not identified is the positive difference between all active accounts and the four listed provider counts; independent database count queries can also differ during concurrent updates. Trials and grants are separate. Canceled-but-unexpired accounts may be omitted. Reconcile with Apple and Google before treating these as definitive paid counts.</footer></main></div></body></html>""".encode()
 
 def render_portfolio(selected="portfolio", web_data=None, period="30", web_error=False):
     # Reuse the approved dashboard stylesheet, not its data or panels.
@@ -303,8 +326,15 @@ def handler(key, password):
                     return self.reply(503, b"RouteCast customer data is not configured")
                 try:
                     return self.reply(200, render_customers(key, int(page)))
-                except Exception:
-                    return self.reply(502, b"Unable to load RouteCast customers. Please try again.")
+                except HTTPError as error:
+                    print(f"RouteCast customer request failed: upstream HTTP {error.code}", flush=True)
+                    return self.reply(502, f"RouteCast customer service returned HTTP {error.code}.".encode())
+                except (URLError, TimeoutError):
+                    print("RouteCast customer request failed: connection error or timeout", flush=True)
+                    return self.reply(502, b"Could not connect to the RouteCast customer service.")
+                except Exception as error:
+                    print(f"RouteCast customer response could not be displayed: {type(error).__name__}", flush=True)
+                    return self.reply(502, b"RouteCast responded, but its customer data could not be displayed.")
             try:
                 if key:
                     data = fetch_stats(key)
