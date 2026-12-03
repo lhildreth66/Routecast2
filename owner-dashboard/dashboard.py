@@ -20,7 +20,8 @@ from live_map import realtime_countries, render_live_map
 from marketing_view import render_marketing
 from revenuecat_view import render_revenuecat
 from play_earnings import render_play
-from endoscopy_view import render_endoscopy
+from endoscopy_view import render_endoscopy, render_customer_directory, ReportingUnavailable
+from endoscopy_data import CUSTOMER_FIELDS as ENDOSCOPY_CUSTOMER_FIELDS
 from pwa import ASSETS, HEAD
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
@@ -332,6 +333,8 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
         body = render_endoscopy(selected) + render_revenuecat(selected) + render_play(selected) + render_marketing(selected) + body
     if selected == "emergent-vpn":
         body = '<p><a class="refresh" href="/apps/emergent-vpn?customers=1">View Customers</a></p>' + body
+    if selected == "endoscopy-nurse-pro":
+        body = '<p><a class="refresh" href="/apps/endoscopy-nurse-pro?customers=1">View Customers</a></p>' + body
     if selected == "hildreth-technology":
         body = ('<section class="panel"><h2>Live website visitors</h2>'
                 '<p>Active visitors by country over the last 30 minutes.</p>'
@@ -383,6 +386,22 @@ def handler(key, password):
                     return self.reply(400, b"Invalid date range")
                 return self.reply(200, render_portfolio(selected, period=period, csrf=csrf))
             customer_page = parse_qs(parsed.query).get("customers")
+            if customer_page and selected == "endoscopy-nurse-pro":
+                page = customer_page[0]
+                if not page.isascii() or not page.isdecimal() or len(page) > 6 or int(page) < 1:
+                    return self.reply(400, b"Invalid customer page")
+                params = parse_qs(parsed.query)
+                sort = params.get("sort", ["created_at"])[0]
+                direction = params.get("direction", ["desc"])[0]
+                if sort not in ENDOSCOPY_CUSTOMER_FIELDS or direction not in {"asc", "desc"}:
+                    return self.reply(400, b"Invalid customer sort")
+                try:
+                    return self.reply(200, render_customer_directory(int(page), sort, direction))
+                except ReportingUnavailable:
+                    return self.reply(503, b"Endoscopy customer data credentials are not configured")
+                except Exception as error:
+                    print(f"Endoscopy customer request failed: {type(error).__name__}", flush=True)
+                    return self.reply(502, b"Endoscopy customer data unavailable.")
             if customer_page and selected in {'routecast', 'emergent-vpn'}:
                 page = customer_page[0]
                 if not page.isascii() or not page.isdecimal() or len(page) > 6 or int(page) < 1:
