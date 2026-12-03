@@ -126,19 +126,54 @@ def basemap():
     return "".join(paths)
 
 
-def viewport(points, view):
-    if view == "world" or not points:
-        return 0, 0, 720, 292
-    xs, ys = zip(*points)
-    # Leave room for markers and count labels; zoom in to a regional view.
-    width = min(720, max(56, max(xs) - min(xs) + 26, (max(ys) - min(ys) + 26) * 720 / 292))
-    height = width * 292 / 720
-    x = max(0, min(720 - width, (min(xs) + max(xs) - width) / 2))
-    y = max(0, min(292 - height, (min(ys) + max(ys) - height) / 2))
+# Presets use the same projected coordinate system as the basemap.
+# The U.S. view includes mainland Alaska, Hawaii and the contiguous states.
+WORLD_VIEW = (0, 0, 720, 292)
+US_VIEW = (0, 0, 250, 150)
+LOWER48_VIEW = (96, 54, 150, 80)
+VIEWS = {"auto", "us", "lower48", "world", "locations"}
+
+
+def zoom_level(value):
+    try:
+        return max(-4, min(4, int(value)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def viewport(points, view, zoom=0):
+    if view == "us":
+        base = US_VIEW
+    elif view == "lower48":
+        base = LOWER48_VIEW
+    elif view == "world" or not points:
+        base = WORLD_VIEW
+    else:
+        xs, ys = zip(*points)
+        width = min(720, max(56, max(xs) - min(xs) + 26, (max(ys) - min(ys) + 26) * 720 / 292))
+        height = width * 292 / 720
+        base = ((min(xs) + max(xs) - width) / 2,
+                (min(ys) + max(ys) - height) / 2, width, height)
+    bx, by, bw, bh = base
+    factor = 1.55 ** (-zoom_level(zoom))
+    width, height = min(720, bw * factor), min(292, bh * factor)
+    # Keep zoom centered on the selected view and clamp it within the map.
+    x = max(0, min(720 - width, bx + bw / 2 - width / 2))
+    y = max(0, min(292 - height, by + bh / 2 - height / 2))
     return x, y, width, height
 
 
-def render_live_map(report, view="locations", index=None):
+def automatic_view(rows, points):
+    if points and rows and all(row[0].upper() == "US" for row in rows):
+        x, y, w, h = LOWER48_VIEW
+        if all(x + 8 <= px <= x + w - 8 and y + 8 <= py <= y + h - 8
+               for px, py in points):
+            return "lower48"
+        return "us"
+    return "world"
+
+
+def render_live_map(report, view="auto", index=None, zoom=0):
     if report is None:
         content = '<p class="error" role="status">Google Analytics live visitor data is temporarily unavailable.</p>'
     else:
@@ -162,8 +197,12 @@ def render_live_map(report, view="locations", index=None):
             else:
                 name = f"{city if city_known else 'City unavailable'}, {country}"
                 unmapped.append((name, count))
-        x0, y0, width, height = viewport([(x, y) for x, y, _, _ in mapped], view)
-        scale = width / 720
+        points = [(x, y) for x, y, _, _ in mapped]
+        view = view if view in VIEWS else "auto"
+        zoom = zoom_level(zoom)
+        effective_view = automatic_view(rows, points) if view == "auto" else view
+        x0, y0, width, height = viewport(points, effective_view, zoom)
+        scale = max(width / 420, height / 245)
         marks, items = [], []
         for i, (x, y, name, count) in enumerate(mapped):
             safe = html.escape(name)
@@ -193,17 +232,25 @@ def render_live_map(report, view="locations", index=None):
             status += " City lookup is temporarily unavailable."
         if truncated:
             status += " Location list is limited to 300 rows."
+        presets = (("auto", "Auto"), ("lower48", "Lower 48"),
+                   ("us", "United States"), ("world", "World"),
+                   ("locations", "Zoom to visitors"))
+        links = []
+        for key, label in presets:
+            selected = ' aria-current="page"' if key == view else ''
+            links.append(f'<a href="?view={key}&amp;zoom=0"{selected}>{label}</a>')
         controls = (
-            '<nav aria-label="Map view"><a href="?view=locations"' +
-            (' aria-current="page"' if view != "world" else '') +
-            '>Zoom to visitors</a><a href="?view=world"' +
-            (' aria-current="page"' if view == "world" else '') + '>World view</a></nav>'
+            '<nav aria-label="Map view">' + "".join(links) + '</nav>'
+            '<nav class="zoom" aria-label="Map zoom">'
+            f'<a aria-label="Zoom out" href="?view={view}&amp;zoom={max(-4, zoom - 1)}">− Zoom out</a>'
+            f'<a aria-label="Zoom in" href="?view={view}&amp;zoom={min(4, zoom + 1)}">+ Zoom in</a>'
+            f'<a href="?view={view}&amp;zoom=0">Reset zoom</a></nav>'
         )
         content = (
             f'<header><div><strong class="total">{value}</strong><span> active visitors · last 30 minutes</span></div>'
             f'<small>{html.escape(status)}</small></header>{controls}'
             f'<svg role="img" aria-label="Approximate city locations of active visitors" '
-            f'viewBox="{x0:.4f} {y0:.4f} {width:.4f} {height:.4f}">'
+            f'viewBox="{x0:.4f} {y0:.4f} {width:.4f} {height:.4f}" preserveAspectRatio="xMidYMid meet">'
             f'<g fill="#dbe5ec" stroke="#fff" stroke-width="{.7 * scale:.4f}" fill-rule="evenodd">{basemap()}</g>'
             + "".join(marks) + '</svg>'
             + ('<ul aria-label="Visitor locations">' + "".join(items) + '</ul>' if items else '')
@@ -217,7 +264,7 @@ def render_live_map(report, view="locations", index=None):
 body{{margin:0;color:#132640;font:14px system-ui;overflow-x:hidden}}header{{display:grid;gap:3px}}
 .total{{font-size:26px;color:#166534}}nav{{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}}
 nav a{{padding:5px 9px;border:1px solid #b8cbd7;border-radius:6px;color:#14532d;text-decoration:none}}
-nav a[aria-current]{{background:#166534;color:#fff}}svg{{display:block;width:100%;height:auto;max-height:225px;background:#f3f8fc;border-radius:10px}}
+nav a[aria-current]{{background:#166534;color:#fff}}.zoom{{margin-top:0}}nav a{{min-height:32px;display:inline-flex;align-items:center}}svg{{display:block;width:100%;height:clamp(190px,42vw,300px);background:#f3f8fc;border-radius:10px}}
 ul{{list-style:none;padding:0;display:grid;gap:4px;margin:8px 0;max-height:110px;overflow:auto}}
 li{{padding:5px 8px;background:#edf5fb;border-radius:5px;display:flex;align-items:center;gap:6px}}
 li strong{{margin-left:auto}}li:target{{outline:2px solid #15803d;outline-offset:-2px}}
