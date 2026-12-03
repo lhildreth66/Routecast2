@@ -60,7 +60,7 @@ def realtime_locations():
         if cached and monotonic() - cached[0] < 55:
             return cached[1]
         from google.analytics.data_v1beta import BetaAnalyticsDataClient
-        from google.analytics.data_v1beta.types import Dimension, Metric, MetricAggregation, RunRealtimeReportRequest
+        from google.analytics.data_v1beta.types import Dimension, Metric, RunRealtimeReportRequest
         import google.auth
 
         credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/analytics.readonly"])
@@ -70,7 +70,6 @@ def realtime_locations():
                 property=f"properties/{prop}",
                 dimensions=[Dimension(name=name) for name in ("countryId", "country", "cityId", "city")],
                 metrics=[Metric(name="activeUsers")],
-                metric_aggregations=[MetricAggregation.TOTAL],
                 limit=300,
             ),
             timeout=8,
@@ -81,19 +80,20 @@ def realtime_locations():
             count = int(row.metric_values[0].value)
             if count > 0:
                 rows.append((code, country, city_id, city, count))
-        total = int(response.totals[0].metric_values[0].value) if response.totals else None
-        # Do not sum per-city distinct-user counts: visitors may appear in multiple rows.
-        if total is None:
-            try:
-                overall = client.run_realtime_report(
-                    RunRealtimeReportRequest(property=f"properties/{prop}",
-                                             metrics=[Metric(name="activeUsers")]),
-                    timeout=8,
-                )
-                if overall.rows:
-                    total = int(overall.rows[0].metric_values[0].value)
-            except Exception:
-                pass
+        # Query the property-wide distinct-user count separately; per-city counts can overlap.
+        total = None
+        try:
+            overall = client.run_realtime_report(
+                RunRealtimeReportRequest(property=f"properties/{prop}",
+                                         metrics=[Metric(name="activeUsers")]),
+                timeout=8,
+            )
+            if overall.rows:
+                total = int(overall.rows[0].metric_values[0].value)
+            else:
+                total = 0
+        except Exception:
+            pass
         result = rows, total, datetime.now(timezone.utc), response.row_count > 300
         CACHE[prop] = monotonic(), result
         return result
