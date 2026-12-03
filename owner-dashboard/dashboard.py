@@ -43,7 +43,7 @@ APPS = {
     "tikhooks2": ("TikHooks2", "Live", "Creator tools"),
     "simple-background-remover": ("Simple Background Remover", "In testing", "Photo utility"),
     "amazon-kdp": ("Amazon KDP Publishing", "Reporting setup", "Book sales & royalties"),
-    "youtube-content": ("Booparoo Buddies – YouTube Analytics", "Reporting setup", "Video views & engagement"),
+    "youtube-content": ("Boparoo Buddies – YouTube Analytics", "Reporting setup", "Video views & engagement"),
 }
 
 
