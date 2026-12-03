@@ -176,12 +176,18 @@ class ReceiptVerifyResponse(BaseModel):
 
 # ==================== Admin Models ====================
 
-class AdminUserResponse(UserResponse):
-    # Preserve historical labels in the read-only directory.
+class AdminUserResponse(BaseModel):
+    """Read-only display fields from current and historical MongoDB accounts."""
+    user_id: str
+    email: str
+    name: Optional[str] = None
+    email_verified: bool = False
+    created_at: str = ""
     subscription_status: str
     subscription_plan: str
     subscription_provider: Optional[str] = None
-
+    subscription_expiration: Optional[str] = None
+    is_premium: bool = False
 
 class AdminUserListResponse(BaseModel):
     users: List[AdminUserResponse]
