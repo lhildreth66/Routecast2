@@ -10,7 +10,7 @@ class PortfolioDesignTests(unittest.TestCase):
     def test_overview(self):
         with patch.object(p,"snapshot",return_value=([],[])):
             result=dashboard.render_portfolio().decode()
-        self.assertEqual(result.count('class="portfolio-card"'),8)
+        self.assertEqual(result.count('class="portfolio-card"'),10)
         self.assertIn("Mobile applications",result)
         self.assertIn("Websites &amp; SaaS".replace("&amp;","&"),result)
         self.assertNotIn("Subscriber API prepared",result)

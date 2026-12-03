@@ -12,7 +12,7 @@ from ga4_reports import property_id
 
 class DashboardTests(unittest.TestCase):
     def test_all_products(self):
-        self.assertEqual(len(dashboard.APPS), 8)
+        self.assertEqual(len(dashboard.APPS), 11)
         for key in dashboard.APPS:
             body = dashboard.render() if key == "routecast" else dashboard.render_portfolio(key)
             self.assertIn(b"Dashboard", body)
