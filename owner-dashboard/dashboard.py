@@ -16,7 +16,7 @@ from publishing_view import render_youtube, render_kdp, parse_report, save_kdp, 
 from urllib.parse import urlsplit, parse_qs
 from ga4_reports import report as ga4_report, PERIODS
 from web_view import render_web
-from live_map import realtime_countries, render_live_map
+from live_map import realtime_locations, render_live_map
 from marketing_view import render_marketing
 from revenuecat_view import render_revenuecat
 from play_earnings import render_play
@@ -334,9 +334,9 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
         body = '<p><a class="refresh" href="/apps/emergent-vpn?customers=1">View Customers</a></p>' + body
     if selected == "hildreth-technology":
         body = ('<section class="panel"><h2>Live website visitors</h2>'
-                '<p>Active visitors by country over the last 30 minutes.</p>'
+                '<p>Approximate active visitor cities over the last 30 minutes.</p>'
                 '<iframe title="Live visitor map" src="/internal/live-visitor-map" '
-                'style="width:100%;height:390px;border:0"></iframe></section>') + body
+                'style="width:100%;height:480px;border:0"></iframe></section>') + body
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} | Hildreth Technologies</title>{HEAD}<style>{css}</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav></aside><main><header><div><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p></div></header>{body}<footer>Website product status is not confirmation of a live store listing. All customer metrics require authenticated source data. No sample figures appear in the owner console.</footer></main></div></body></html>""".encode("utf-8")
 
 def handler(key, password):
@@ -366,10 +366,11 @@ def handler(key, password):
             parsed = urlsplit(self.path)
             if parsed.path == "/internal/live-visitor-map":
                 try:
-                    report = realtime_countries()
+                    report = realtime_locations()
                 except Exception:
                     report = None
-                return self.reply(200, render_live_map(report))
+                view = parse_qs(parsed.query).get("view", ["locations"])[0]
+                return self.reply(200, render_live_map(report, view=view))
             if parsed.path == "/":
                 return self.reply(200, render_portfolio())
             if not parsed.path.startswith("/apps/"):

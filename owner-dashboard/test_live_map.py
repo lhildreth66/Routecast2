@@ -1,0 +1,88 @@
+"""Regression tests for the authenticated realtime map; no GA credentials required."""
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import live_map
+
+
+class LiveMapTests(unittest.TestCase):
+    def setUp(self):
+        self.index = {
+            ("US", "okeechobee"): [(27.2439, -80.8298, "FL")],
+            ("DE", "berlin"): [(52.52, 13.405, "16")],
+            ("US", "springfield"): [(39.78, -89.65, "IL"), (42.10, -72.59, "MA")],
+        }
+        self.time = datetime(2026, 12, 3, 23, 30, tzinfo=timezone.utc)
+
+    def render(self, rows, total, view="locations", truncated=False):
+        return live_map.render_live_map((rows, total, self.time, truncated),
+                                        view=view, index=self.index).decode()
+
+    def test_florida_marker_uses_city_coordinates_not_country_fill(self):
+        x, y, region = live_map.city_point("US", "Okeechobee", self.index)
+        self.assertAlmostEqual(x, 198.3404)
+        self.assertAlmostEqual(y, 115.5122)
+        self.assertEqual(region, "FL")
+        page = self.render([("US", "United States", "123", "Okeechobee", 1)], 1)
+        self.assertIn('translate(198.3404 115.5122)', page)
+        self.assertIn('Okeechobee, FL, United States', page)
+        self.assertIn('<strong class="total">1</strong>', page)
+        self.assertIn('class="marker"', page)
+        self.assertNotIn('fill="#124b86"', page)
+        self.assertNotIn('viewBox="0.0000 0.0000 720.0000 292.0000"', page)
+
+    def test_multiple_countries_and_distinct_total(self):
+        rows = [("US", "United States", "123", "Okeechobee", 2),
+                ("DE", "Germany", "456", "Berlin", 2)]
+        page = self.render(rows, 3, view="world")
+        self.assertEqual(page.count('class="marker"'), 2)
+        self.assertIn('Berlin, Germany', page)
+        self.assertIn('<strong class="total">3</strong>', page)
+        self.assertIn('viewBox="0.0000 0.0000 720.0000 292.0000"', page)
+
+    def test_unknown_and_ambiguous_cities_are_not_guessed(self):
+        rows = [("US", "United States", "1", "Springfield", 1),
+                ("US", "United States", "(not set)", "(not set)", 1)]
+        page = self.render(rows, 2)
+        self.assertNotIn('class="marker"', page)
+        self.assertIn('Springfield, United States', page)
+        self.assertIn('City unavailable, United States', page)
+        self.assertEqual(page.count('Not mapped'), 2)
+
+    def test_escaping_and_unavailable_total(self):
+        page = self.render([("US", "United States", "1", "<script>", 1)], None)
+        self.assertIn('&lt;script&gt;', page)
+        self.assertNotIn('<script>', page)
+        self.assertIn('<strong class="total">Unavailable</strong>', page)
+
+    def test_empty_vs_failed(self):
+        page = self.render([], 0)
+        self.assertIn('No active visitors reported', page)
+        self.assertIn('<strong class="total">0</strong>', page)
+        failed = live_map.render_live_map(None).decode()
+        self.assertIn('temporarily unavailable', failed)
+        self.assertNotIn('class="total"', failed)
+
+    def test_lookup_failure_does_not_hide_active_users(self):
+        rows = [("US", "United States", "1", "Okeechobee", 1)]
+        with patch.object(live_map, "city_index", side_effect=RuntimeError("offline")):
+            page = live_map.render_live_map((rows, 1, self.time, False)).decode()
+        self.assertIn('City lookup is temporarily unavailable', page)
+        self.assertIn('<strong class="total">1</strong>', page)
+        self.assertIn('Okeechobee, United States', page)
+
+    def test_truncation_is_disclosed(self):
+        self.assertIn('limited to 300 rows', self.render([], 10, truncated=True))
+
+    def test_real_offline_dataset_has_florida_city(self):
+        point = live_map.city_point("US", "Okeechobee", live_map.city_index())
+        self.assertIsNotNone(point)
+        x, y, region = point
+        self.assertEqual(region, "FL")
+        self.assertAlmostEqual(x, 198.34, delta=1)
+        self.assertAlmostEqual(y, 115.51, delta=1)
+
+
+if __name__ == "__main__":
+    unittest.main()
