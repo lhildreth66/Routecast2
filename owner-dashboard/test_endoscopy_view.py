@@ -222,3 +222,105 @@ class IsolationTests(unittest.TestCase):
         listener.listen(1)
         socket.create_connection(listener.getsockname(), timeout=1).close()
         listener.close()
+
+
+class CustomerDirectoryTests(unittest.TestCase):
+    def test_query_projection_and_pagination(self):
+        from endoscopy_data import customer_page, CUSTOMER_FIELDS
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import MagicMock
+        db = MagicMock()
+        users = db["users"]
+        users.count_documents.side_effect = [30, 3]
+        cursor = users.find.return_value.sort.return_value.skip.return_value.limit.return_value.max_time_ms.return_value
+        cursor.__enter__.return_value.__iter__.return_value = iter([
+            {"full_name": "Test Nurse", "email": "test@example.invalid",
+             "hashed_password": "must-not-be-returned", "purchase_token": "never-read"}])
+        now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        result = customer_page(db, now, 1, "full_name", "asc")
+        self.assertEqual(result["total"], 30)
+        self.assertEqual(result["recent"], 3)
+        self.assertEqual(set(result["users"][0]), set(CUSTOMER_FIELDS))
+        self.assertEqual(result["users"][0]["full_name"], "Test Nurse")
+        users.find.assert_called_once_with({}, {**dict.fromkeys(CUSTOMER_FIELDS, 1), "_id": 0})
+        users.find.return_value.sort.assert_called_once_with([("full_name", 1), ("_id", 1)])
+        users.find.return_value.sort.return_value.skip.assert_called_once_with(0)
+        users.find.return_value.sort.return_value.skip.return_value.limit.assert_called_once_with(25)
+        users.count_documents.assert_any_call({"created_at": {"$gte": now-timedelta(hours=72), "$lte": now}}, maxTimeMS=3000)
+
+    def test_invalid_query_never_reads_database(self):
+        from endoscopy_data import customer_page
+        from datetime import datetime, timezone
+        from unittest.mock import MagicMock
+        db = MagicMock()
+        for args in [(0,"email","asc"),(1,"hashed_password","asc"),(1,"email","bad")]:
+            with self.assertRaises(ValueError):
+                customer_page(db, datetime.now(timezone.utc), *args)
+        db.__getitem__.assert_not_called()
+
+    def test_render_customer_directory(self):
+        from datetime import datetime, timezone
+        data = {"total": 30, "recent": 3, "users": [
+            {"full_name": "<Test Nurse>", "email": "test@example.invalid",
+             "created_at": datetime(2026,12,3,tzinfo=timezone.utc),
+             "subscription_status": "active", "subscription_plan": "monthly",
+             "subscription_provider": "apple", "subscription_expiration": None,
+             "hashed_password": "private-test-secret"}]}
+        with patch.dict("os.environ", {"ENDOSCOPY_MONGO_URL":"mock-uri", "ENDOSCOPY_DB_NAME":"testdb"}), \
+             patch.object(v, "read_customer_page", return_value=data) as read:
+            result = v.render_customer_directory(1,"created_at","desc")
+        read.assert_called_once_with("mock-uri","testdb",1,"created_at","desc")
+        self.assertIn(b"&lt;Test Nurse&gt;", result)
+        self.assertIn(b"test@example.invalid", result)
+        self.assertIn(b"2026-12-03", result)
+        self.assertIn(b"Monthly", result)
+        self.assertIn(b"Apple", result)
+        self.assertIn(b"Next page", result)
+        self.assertIn(b'aria-sort="descending"', result)
+        self.assertIn(b"registrations in the last 72 hours", result)
+        self.assertNotIn(b"private-test-secret", result)
+        self.assertNotIn(b"mock-uri", result)
+        self.assertNotIn(b"<Test Nurse>", result)
+        self.assertNotIn(b"Email verification", result)
+
+    def test_customer_http_auth_sort_and_no_store(self):
+        import base64
+        import dashboard
+        from http.server import ThreadingHTTPServer
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError
+        password = "test-owner-password"
+        auth = "Basic " + base64.b64encode(("owner:"+password).encode()).decode()
+        server = ThreadingHTTPServer(("127.0.0.1",0), dashboard.handler("",password))
+        thread = threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        url = "http://127.0.0.1:"+str(server.server_port)+"/apps/endoscopy-nurse-pro?customers=1"
+        try:
+            with patch.object(dashboard,"render_customer_directory",return_value=b"private-directory") as render:
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(url,timeout=3)
+                self.assertEqual(error.exception.code,401)
+                render.assert_not_called()
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(url+"&sort=hashed_password",headers={"Authorization":auth}),timeout=3)
+                self.assertEqual(error.exception.code,400)
+                render.assert_not_called()
+                with urlopen(Request(url+"&sort=email&direction=asc",headers={"Authorization":auth}),timeout=3) as response:
+                    self.assertEqual(response.read(),b"private-directory")
+                    self.assertEqual(response.headers["Cache-Control"],"no-store")
+                render.assert_called_once_with(1,"email","asc")
+            with patch.object(dashboard,"render_customer_directory",side_effect=RuntimeError("private-error-detail")):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(url,headers={"Authorization":auth}),timeout=3)
+                self.assertEqual(error.exception.code,502)
+                self.assertNotIn(b"private-error-detail",error.exception.read())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+    def test_customer_button_isolated(self):
+        import dashboard
+        self.assertIn(b"/apps/endoscopy-nurse-pro?customers=1", dashboard.render_portfolio(v.PRODUCT))
+        self.assertNotIn(b"/apps/endoscopy-nurse-pro?customers=1", dashboard.render_portfolio("emergent-vpn"))
+        self.assertNotIn(b"/apps/endoscopy-nurse-pro?customers=1", dashboard.render())
