@@ -109,27 +109,70 @@ def fetch_stats(key):
     with urlopen(request, timeout=20) as response:
         return json.load(response)
 
-def render_customers(key, page):
+CUSTOMER_COLUMNS = {
+    "name": "Name",
+    "email": "Email",
+    "created_at": "Registered",
+    "email_verified": "Email verification",
+    "subscription_status": "Subscription status",
+}
+
+
+def customer_date(user):
+    value = user.get("created_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+
+
+def render_customers(key, page, sort="created_at", direction="desc"):
     per_page = 25
-    url = URL.removesuffix("/stats") + f"/users?page={page}&per_page={per_page}"
-    request = Request(url, headers={"X-Admin-Key": key, "Accept": "application/json"})
-    with urlopen(request, timeout=20) as response:
-        data = json.load(response)
+
+    def fetch(batch, size):
+        url = URL.removesuffix("/stats") + f"/users?page={batch}&per_page={size}"
+        request = Request(url, headers={"X-Admin-Key": key, "Accept": "application/json"})
+        with urlopen(request, timeout=20) as response:
+            return json.load(response)
+
+    if (sort, direction) == ("created_at", "desc"):
+        data = fetch(page, per_page)
+        accounts = page_accounts = data["users"]
+    else:
+        batch_size = 100
+        data = fetch(1, batch_size)
+        accounts = list(data["users"])
+        for batch in range(2, (data["total"] + batch_size - 1) // batch_size + 1):
+            accounts.extend(fetch(batch, batch_size)["users"])
+
+        def sort_value(user):
+            if sort == "created_at":
+                return customer_date(user)
+            if sort == "email_verified":
+                return bool(user.get(sort))
+            value = user.get(sort)
+            return value.casefold() if value and value != "—" else None
+
+        sortable, missing = [], []
+        for user in accounts:
+            value = sort_value(user)
+            if value is None:
+                missing.append(user)
+            else:
+                sortable.append((value, user))
+        sortable.sort(key=lambda entry: entry[0], reverse=direction == "desc")
+        ordered = [user for _, user in sortable] + missing
+        page_accounts = ordered[(page - 1) * per_page:page * per_page]
 
     recent_summary = ""
     if page == 1:
         threshold = datetime.now(timezone.utc) - timedelta(hours=72)
-        dates = []
-        for user in data["users"]:
-            try:
-                date = datetime.fromisoformat(user["created_at"].replace("Z", "+00:00"))
-            except (KeyError, TypeError, ValueError, AttributeError):
-                continue
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
-            dates.append(date)
-        recent = sum(date >= threshold for date in dates)
-        complete = data["total"] <= len(data["users"])
+        dates = [customer_date(user) for user in accounts]
+        recent = sum(date is not None and date >= threshold for date in dates)
+        complete = data["total"] <= len(accounts)
         bound = "" if complete else "At least "
         recent_summary = f"<p><strong>{bound}{recent:,}</strong> registrations dated in the last 72 hours"
         if not complete:
@@ -137,7 +180,7 @@ def render_customers(key, page):
         recent_summary += ".</p>"
 
     rows = []
-    for user in data["users"]:
+    for user in page_accounts:
         values = (
             user.get("name") or "—",
             user["email"],
@@ -150,9 +193,20 @@ def render_customers(key, page):
     if not rows:
         rows.append('<tr><td colspan="5">No accounts on this page.</td></tr>')
 
-    base = "/apps/routecast?customers="
-    previous = f'<a href="{base}{page - 1}">Previous page</a>' if page > 1 else ""
-    next_page = f'<a href="{base}{page + 1}">Next page</a>' if page * per_page < data["total"] else ""
+    def page_link(number, column=sort, order=direction):
+        return f"/apps/routecast?customers={number}&amp;sort={column}&amp;direction={order}"
+
+    headings = []
+    for column, label in CUSTOMER_COLUMNS.items():
+        selected = column == sort
+        next_direction = "desc" if selected and direction == "asc" else "asc"
+        state = ("ascending" if direction == "asc" else "descending") if selected else None
+        aria = f' aria-sort="{state}"' if state else ""
+        arrow = (' ↑' if direction == "asc" else ' ↓') if selected else ''
+        headings.append(f'<th scope="col"{aria}><a href="{page_link(1, column, next_direction)}">{label}<span aria-hidden="true">{arrow}</span></a></th>')
+
+    previous = f'<a href="{page_link(page - 1)}">Previous page</a>' if page > 1 else ""
+    next_page = f'<a href="{page_link(page + 1)}">Next page</a>' if page * per_page < data["total"] else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RouteCast customers</title><style>
@@ -160,14 +214,15 @@ body{{font:1rem system-ui;color:#132640;background:#f1f5fa;margin:0}}
 main{{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}}
 .table{{overflow:auto;background:white;border-radius:.75rem}}
 table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{padding:.85rem;border-bottom:1px solid #dce6f3}}
+th a{{color:inherit;text-underline-offset:.2em}}
 nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
 </style></head><body><main>
 <a href="/apps/routecast">Back to RouteCast dashboard</a>
 <h1>RouteCast customers</h1>
 {recent_summary}
-<p>{data["total"]:,} registered accounts, newest first. Includes accounts without subscriptions.</p>
+<p>{data["total"]:,} registered accounts, including accounts without subscriptions. Click a column header to sort.</p>
 <div class="table"><table aria-label="Registered RouteCast customers"><thead><tr>
-<th>Name</th><th>Email</th><th>Registered</th><th>Email verification</th><th>Subscription status</th>
+{"".join(headings)}
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 <nav aria-label="Customer pages">{previous}<span>Page {page}</span>{next_page}</nav>
 </main></body></html>""".encode("utf-8")
@@ -325,7 +380,12 @@ def handler(key, password):
                 if not key:
                     return self.reply(503, b"RouteCast customer data is not configured")
                 try:
-                    return self.reply(200, render_customers(key, int(page)))
+                    params = parse_qs(parsed.query)
+                    sort = params.get("sort", ["created_at"])[0]
+                    direction = params.get("direction", ["desc"])[0]
+                    if sort not in CUSTOMER_COLUMNS or direction not in {"asc", "desc"}:
+                        return self.reply(400, b"Invalid customer sort")
+                    return self.reply(200, render_customers(key, int(page), sort, direction))
                 except HTTPError as error:
                     print(f"RouteCast customer request failed: upstream HTTP {error.code}", flush=True)
                     return self.reply(502, f"RouteCast customer service returned HTTP {error.code}.".encode())
