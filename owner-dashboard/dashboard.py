@@ -23,6 +23,7 @@ from play_earnings import render_play
 from endoscopy_view import render_endoscopy
 import cozy_orders
 from pwa import ASSETS, HEAD
+ASSETS["/cozy-order-alert.js"] = ("application/javascript", cozy_orders.ALERT_JS)
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -284,7 +285,7 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
     if selected == "portfolio":
         title = "Business portfolio"
         subtitle = "All products · private analytics and customer insights"
-        body = cozy_orders.render_alert() + render_overview(APPS, PRODUCT_TYPES)
+        body = cozy_orders.alert_panel() + render_overview(APPS, PRODUCT_TYPES)
         css += PORTFOLIO_CSS
     elif selected in ("amazon-kdp", "youtube-content"):
         title = APPS[selected][0] + " Dashboard"
@@ -324,7 +325,7 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
             count = "Unavailable" if clicks is None else f"{clicks:,}"
             store_panel = (f'<section class="panel"><h2>Buy PDF clicks</h2><p>{count}</p>'
                            '<p>Clicks to the Payhip product page during the selected period.</p></section>')
-            body = cozy_orders.render_orders(csrf) + render_web(selected, web_data, period, web_error) + store_panel
+            body = cozy_orders.alert_panel() + cozy_orders.render_orders(csrf) + render_web(selected, web_data, period, web_error) + store_panel
         elif selected == "tikhooks2":
             body = render_tikhooks(web_data) + render_web(selected, web_data, period, web_error)
         else:
@@ -366,6 +367,8 @@ def handler(key, password):
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
                 return self.reply(401, b"Login required", True)
             parsed = urlsplit(self.path)
+            if parsed.path == "/internal/cozy-order-alert":
+                return self.reply(200, cozy_orders.render_alert().encode("utf-8"))
             if parsed.path == "/internal/live-visitor-map":
                 try:
                     report = realtime_countries()
