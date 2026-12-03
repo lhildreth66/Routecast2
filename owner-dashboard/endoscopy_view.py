@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone
 from threading import Lock
 from time import monotonic
-from endoscopy_data import read_snapshot
+from endoscopy_data import read_snapshot, read_customer_page, CUSTOMER_FIELDS, CUSTOMER_PAGE_SIZE
 
 PRODUCT = "endoscopy-nurse-pro"
 URI_NAME = "ENDOSCOPY_MONGO_URL"
@@ -165,3 +165,72 @@ def render_endoscopy(product):
     return panel(STYLE + f'<p>Last successful report: <strong>{stamp_text(stamp)}</strong> (UTC). The dashboard caches these counts for up to 5 minutes.</p>'
                  + sections + weekly_table(counts) + modules_table(rows)
                  + '<p>Registered users, active subscription records and verified paying subscribers are different measures. Active records are not independently reconciled paid subscriptions or download-to-paid conversion. Store downloads, trial/payment status, cancellations and revenue require separate sources. Counts use separate read queries and may differ during concurrent updates.</p>')
+
+
+def format_customer_value(field, value):
+    if value is None:
+        return "—"
+    if field in {"created_at", "subscription_expiration"}:
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+            except ValueError:
+                return "—"
+        return "—"
+    if not isinstance(value, str) or not value.strip():
+        return "—"
+    if field in {"subscription_status", "subscription_plan", "subscription_provider"}:
+        return value.replace("_", " ").capitalize()
+    return value
+
+
+def render_customer_directory(page, sort, direction):
+    uri = os.getenv(URI_NAME, "").strip()
+    database = os.getenv(DB_NAME, "").strip()
+    if not uri or not database:
+        raise ReportingUnavailable("Customer data not configured")
+    data = read_customer_page(uri, database, page, sort, direction)
+    path = "/apps/endoscopy-nurse-pro"
+
+    def link(number, column=sort, order=direction):
+        return f"{path}?customers={number}&amp;sort={column}&amp;direction={order}"
+
+    headings = []
+    for column, label in CUSTOMER_FIELDS.items():
+        selected = column == sort
+        next_direction = "desc" if selected and direction == "asc" else "asc"
+        aria = f' aria-sort="{"ascending" if direction == "asc" else "descending"}"' if selected else ""
+        arrow = (" ↑" if direction == "asc" else " ↓") if selected else ""
+        headings.append(f'<th scope="col"{aria}><a href="{link(1, column, next_direction)}">{label}<span aria-hidden="true">{arrow}</span></a></th>')
+    rows = []
+    for user in data["users"]:
+        cells = "".join("<td>"+html.escape(format_customer_value(field,user.get(field)))+"</td>" for field in CUSTOMER_FIELDS)
+        rows.append("<tr>"+cells+"</tr>")
+    if not rows:
+        rows.append(f'<tr><td colspan="{len(CUSTOMER_FIELDS)}">No accounts on this page.</td></tr>')
+    recent = (f'<p><strong>{data["recent"]:,}</strong> registrations in the last 72 hours.</p>'
+              if page == 1 else "")
+    previous = f'<a href="{link(page-1)}">Previous page</a>' if page > 1 else ""
+    next_page = f'<a href="{link(page+1)}">Next page</a>' if page*CUSTOMER_PAGE_SIZE < data["total"] else ""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Endoscopy Nurse Pro customers</title><style>
+body{{font:1rem system-ui;color:#132640;background:#f1f5fa;margin:0}}
+main{{max-width:85rem;margin:auto;padding:clamp(1rem,4vw,3rem)}}
+.table{{overflow:auto;background:white;border-radius:.75rem}}
+table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{padding:.85rem;border-bottom:1px solid #dce6f3}}
+th a{{color:inherit;text-underline-offset:.2em}}
+nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
+</style></head><body><main>
+<a href="{path}">Back to Endoscopy Nurse Pro dashboard</a>
+<h1>Endoscopy Nurse Pro customers</h1>
+{recent}
+<p>{data["total"]:,} registered accounts, including free accounts. Click a column header to sort.</p>
+<p>Subscription status, plan, provider and expiration are stored backend records, not independently verified payments. A dash means unknown or not recorded.</p>
+<div class="table"><table aria-label="Registered Endoscopy Nurse Pro customers"><thead><tr>
+{"".join(headings)}
+</tr></thead><tbody>{"".join(rows)}</tbody></table></div>
+<nav aria-label="Customer pages">{previous}<span>Page {page}</span>{next_page}</nav>
+</main></body></html>""".encode("utf-8")

@@ -88,13 +88,15 @@ For an isolated Render web service, use branch routecast-owner-dashboard-v1, roo
 
 ## Endoscopy Nurse Pro backend reporting (read-only)
 
-The existing private owner dashboard at /apps/endoscopy-nurse-pro retrieves only aggregate counts directly from MongoDB. No extra service, no changes to the Endoscopy backend or mobile app. No database writes or migrations. The other product pages do not use this connection.
+The existing private owner dashboard at /apps/endoscopy-nurse-pro retrieves aggregate counts and an authenticated, read-only customer directory directly from MongoDB. No extra service, no changes to the Endoscopy backend or mobile app. No database writes or migrations. The other product pages do not use this connection.
 
 Configure only the existing hildreth-dashboard Render service with ENDOSCOPY_MONGO_URL (the URI of a separate MongoDB user with solely the built-in read role on the application database) and ENDOSCOPY_DB_NAME (the verified database name). Do not reuse the application's write-enabled URI. Never paste credentials in chat, commit them or expose them to the browser. Restrict network access to the dashboard's necessary egress addresses. TLS is required. The adapter verifies the authenticated user's exact read role before each snapshot. If either variable is missing, no connection is attempted. Invalid, unauthorized or failed requests show unavailable without invented counts.
 
 The 17 validated metrics, module counts and labels remain the same. Active subscription records are not independently verified paid subscriptions. Weekly windows are four consecutive seven-day periods, oldest first. Query load is bounded: a 12-second client deadline, sequential counts, small pool, five-minute success cache, one-minute failure cooldown. Real query load and Atlas compatibility need live verification with the dedicated read-only credential.
 
 Deployment: after isolated tests and approval, release only to routecast-owner-dashboard-v1. Do not change gi-nurse-trainer main, the live Endoscopy service or its environment, billing, public websites or any other dashboard settings. Set the two new variables only on hildreth-dashboard, then verify actual counts and timestamp with the owner. To disable the integration, remove those variables from the dashboard; configuration changes may restart the dashboard. The Endoscopy application is not redeployed.
+
+The Endoscopy Nurse Pro **View Customers** page uses the same dedicated read-only connection and verifies its database role before each request. It displays 25 accounts per page, sortable by name, email, registration date, stored subscription status, plan, provider and expiration, with an exact rolling 72-hour registration count on page 1. No email-verification state is inferred; the backend does not define that field. An explicit projection excludes credentials, tokens, purchase receipts and learning activity. Customer responses require owner authentication, are not cached, and use bounded MongoDB queries. No new environment variables or application deployment are needed if the existing reporting connection is configured. Confirm live read access without printing customer details to logs or chat.
 
 ## Automatic Google Ads reporting
 
