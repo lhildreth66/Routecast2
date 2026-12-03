@@ -177,8 +177,10 @@ class ReceiptVerifyResponse(BaseModel):
 # ==================== Admin Models ====================
 
 class AdminUserResponse(UserResponse):
-    # The directory must be able to display historical plan labels from MongoDB.
+    # Preserve historical labels in the read-only directory.
+    subscription_status: str
     subscription_plan: str
+    subscription_provider: Optional[str] = None
 
 
 class AdminUserListResponse(BaseModel):
