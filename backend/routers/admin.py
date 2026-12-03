@@ -10,7 +10,7 @@ import logging
 import stripe
 
 from models.user import (
-    UserResponse, AdminUserListResponse,
+    AdminUserResponse, AdminUserListResponse,
     AdminGrantSubscriptionRequest, AdminRevokeSubscriptionRequest,
     SubscriptionStatus, SubscriptionPlan
 )
@@ -68,14 +68,14 @@ async def list_users(
     # Format response
     user_responses = []
     for user in users:
-        user_responses.append(UserResponse(
+        user_responses.append(AdminUserResponse(
             user_id=user["user_id"],
             email=user["email"],
             name=user.get("name"),
             email_verified=user.get("email_verified", False),
             created_at=user["created_at"],
             subscription_status=SubscriptionStatus(user.get("subscription_status", "inactive")),
-            subscription_plan=SubscriptionPlan(user.get("subscription_plan", "free")),
+            subscription_plan=user.get("subscription_plan") or SubscriptionPlan.FREE.value,
             subscription_provider=user.get("subscription_provider"),
             subscription_expiration=user.get("subscription_expiration"),
             is_premium=user.get("subscription_status") in ["active", "trialing"]
