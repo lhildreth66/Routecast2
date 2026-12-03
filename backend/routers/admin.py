@@ -35,6 +35,37 @@ async def verify_admin(x_admin_key: Optional[str] = Header(None)):
     return True
 
 
+def directory_user(user):
+    def text_field(key):
+        value = user.get(key)
+        return value.strip() if isinstance(value, str) else ""
+
+    def date_field(key):
+        value = user.get(key)
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).isoformat()
+            except ValueError:
+                pass
+        return ""
+
+    status = text_field("subscription_status") or SubscriptionStatus.INACTIVE.value
+    return AdminUserResponse(
+        user_id=text_field("user_id") or str(user.get("_id", "")),
+        email=text_field("email") or "—",
+        name=text_field("name") or None,
+        email_verified=user.get("email_verified") is True,
+        created_at=date_field("created_at") or "—",
+        subscription_status=status,
+        subscription_plan=text_field("subscription_plan") or SubscriptionPlan.FREE.value,
+        subscription_provider=text_field("subscription_provider") or None,
+        subscription_expiration=date_field("subscription_expiration") or None,
+        is_premium=status in ("active", "trialing"),
+    )
+
+
 @router.get("/users", response_model=AdminUserListResponse)
 async def list_users(
     request: Request,
@@ -62,24 +93,14 @@ async def list_users(
 
     # Get paginated results
     skip = (page - 1) * per_page
-    cursor = db.users.find(query, {"hashed_password": 0}).skip(skip).limit(per_page).sort("created_at", -1)
+    projection = dict.fromkeys((
+        "user_id", "email", "name", "email_verified", "created_at",
+        "subscription_status", "subscription_plan", "subscription_provider",
+        "subscription_expiration",
+    ), 1)
+    cursor = db.users.find(query, projection).sort([("created_at", -1), ("_id", -1)]).skip(skip).limit(per_page)
     users = await cursor.to_list(length=per_page)
-
-    # Format response
-    user_responses = []
-    for user in users:
-        user_responses.append(AdminUserResponse(
-            user_id=user["user_id"],
-            email=user["email"],
-            name=user.get("name"),
-            email_verified=user.get("email_verified", False),
-            created_at=user["created_at"],
-            subscription_status=user.get("subscription_status") or SubscriptionStatus.INACTIVE.value,
-            subscription_plan=user.get("subscription_plan") or SubscriptionPlan.FREE.value,
-            subscription_provider=user.get("subscription_provider"),
-            subscription_expiration=user.get("subscription_expiration"),
-            is_premium=user.get("subscription_status") in ["active", "trialing"]
-        ))
+    user_responses = [directory_user(user) for user in users]
 
     return AdminUserListResponse(
         users=user_responses,
