@@ -75,6 +75,44 @@ class LiveMapTests(unittest.TestCase):
     def test_truncation_is_disclosed(self):
         self.assertIn('limited to 300 rows', self.render([], 10, truncated=True))
 
+    def test_auto_view_fits_contiguous_us_for_florida(self):
+        rows = [("US", "United States", "1", "Okeechobee", 1)]
+        page = self.render(rows, 1, view="auto")
+        self.assertIn('viewBox="96.0000 54.0000 150.0000 80.0000"', page)
+        self.assertIn('United States</a>', page)
+        self.assertIn('Zoom out</a>', page)
+        self.assertIn('Zoom in</a>', page)
+        self.assertIn('preserveAspectRatio="xMidYMid meet"', page)
+        x, y, w, h = live_map.viewport([(198, 115)], "lower48")
+        # California, Maine and Florida must be visible together.
+        for px, py in [(114, 94), (224, 76), (198, 115)]:
+            self.assertTrue(x <= px <= x + w and y <= py <= y + h)
+
+    def test_full_us_view_includes_hawaii_and_alaska(self):
+        x, y, w, h = live_map.viewport([], "us")
+        for px, py in [(48, 130), (58, 42), (198, 115)]:
+            self.assertTrue(x <= px <= x + w and y <= py <= y + h)
+
+    def test_auto_uses_world_for_international_visitors(self):
+        rows = [("US", "United States", "1", "Okeechobee", 1),
+                ("DE", "Germany", "2", "Berlin", 1)]
+        self.assertIn('viewBox="0.0000 0.0000 720.0000 292.0000"',
+                      self.render(rows, 2, view="auto"))
+
+    def test_zoom_controls_change_viewport_and_are_bounded(self):
+        points = [(198, 115)]
+        base = live_map.viewport(points, "lower48")
+        self.assertGreater(live_map.viewport(points, "lower48", -1)[2], base[2])
+        self.assertLess(live_map.viewport(points, "lower48", 1)[2], base[2])
+        self.assertEqual(live_map.zoom_level("invalid"), 0)
+        self.assertEqual(live_map.zoom_level("10000"), 4)
+        self.assertEqual(live_map.zoom_level("-10000"), -4)
+        rows = [("US", "United States", "1", "Okeechobee", 1)]
+        page = live_map.render_live_map((rows, 1, self.time, False), view="us",
+                                       index=self.index, zoom=-1).decode()
+        self.assertIn('?view=us&amp;zoom=-2', page)
+        self.assertIn('?view=us&amp;zoom=0', page)
+
     def test_real_offline_dataset_has_florida_city(self):
         point = live_map.city_point("US", "Okeechobee", live_map.city_index())
         self.assertIsNotNone(point)
