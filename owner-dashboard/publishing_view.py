@@ -85,41 +85,60 @@ def youtube_report(period="30"):
     expected = os.getenv("YOUTUBE_CHANNEL_ID","").strip()
     if expected and channel["id"] != expected:
         raise ValueError("Wrong YouTube channel")
-    end = date.today()
-    start = end - timedelta(days=PERIODS[period]-1)
-    metrics = "views,estimatedMinutesWatched,averageViewDuration,likes,subscribersGained,subscribersLost"
-    params = {"ids":"channel==MINE","startDate":start.isoformat(),"endDate":end.isoformat(),"metrics":metrics}
-    url = "https://youtubeanalytics.googleapis.com/v2/reports"
-    totals_report = api(url,token,params)
-    totals = dict(zip(metrics.split(","), totals_report["rows"][0])) if totals_report.get("rows") else {}
-    daily = api(url,token,dict(params, dimensions="day", sort="day",metrics="views,estimatedMinutesWatched"))
-    videos = api(url,token,dict(params,dimensions="video",sort="-views",maxResults=50))
-    rows = videos.get("rows",[])
     video_meta = {}
-    # Include newly uploaded videos even if Analytics has not processed their views yet.
+    def load_video_meta(ids):
+        for i in range(0,len(ids),50):
+            v = api("https://www.googleapis.com/youtube/v3/videos",token,{"part":"snippet,statistics","id":",".join(ids[i:i+50])})
+            video_meta.update({item["id"]:item for item in v.get("items",[])
+                               if item.get("snippet",{}).get("channelId") == channel["id"]})
+    # Verify the original Short before showing any data; retrieve current counts
+    # before querying historical analytics, which can lag or be unavailable.
     uploads = channel.get("contentDetails",{}).get("relatedPlaylists",{}).get("uploads")
     recent = []
     if uploads:
         page = api("https://www.googleapis.com/youtube/v3/playlistItems",token,
                    {"part":"contentDetails","playlistId":uploads,"maxResults":50})
         recent = [item["contentDetails"]["videoId"] for item in page.get("items",[])]
-    ids = list(dict.fromkeys([INITIAL_VIDEO_ID]+[row[0] for row in rows]+recent))
-    for i in range(0,len(ids),50):
-        v = api("https://www.googleapis.com/youtube/v3/videos",token,{"part":"snippet,statistics","id":",".join(ids[i:i+50])})
-        video_meta.update({item["id"]:item for item in v.get("items",[])})
-    # Reject authorization of a different channel, not merely a public video match.
-    if video_meta.get(INITIAL_VIDEO_ID, {}).get("snippet", {}).get("channelId") != channel["id"]:
-        raise ValueError("Authorized channel does not own the initial Booparoo Buddies video")
+    current_ids = list(dict.fromkeys([INITIAL_VIDEO_ID]+recent))
+    load_video_meta(current_ids)
+    if INITIAL_VIDEO_ID not in video_meta:
+        raise ValueError("Authorized channel does not own the initial Boparoo Buddies video")
+    # The API has no channel-level current like count. Sum only the identified
+    # recent videos, and explicitly label this limited coverage.
+    counts = [video_meta.get(ident,{}).get("statistics",{}).get("likeCount") for ident in current_ids]
+    current_likes = sum(int(v) for v in counts) if counts and all(v is not None for v in counts) else None
+    end = date.today()
+    start = end - timedelta(days=PERIODS[period]-1)
+    metrics = "views,estimatedMinutesWatched,averageViewDuration,likes,subscribersGained,subscribersLost,shares"
+    params = {"ids":"channel==MINE","startDate":start.isoformat(),"endDate":end.isoformat(),"metrics":metrics}
+    url = "https://youtubeanalytics.googleapis.com/v2/reports"
+    historical_errors = []
+    def historical(label, query):
+        try:
+            return api(url,token,query)
+        except Exception:
+            historical_errors.append(label)
+            return {}
+    totals_report = historical("summary",params)
+    totals = dict(zip(metrics.split(","),totals_report["rows"][0])) if totals_report.get("rows") else {}
+    daily = historical("daily activity",dict(params,dimensions="day",sort="day",metrics="views,estimatedMinutesWatched"))
+    videos = historical("video analytics",dict(params,dimensions="video",sort="-views",maxResults=50))
+    rows = videos.get("rows",[])
+    missing = list(dict.fromkeys(row[0] for row in rows if row[0] not in video_meta))
+    if missing:
+        try:
+            load_video_meta(missing)
+        except Exception:
+            historical_errors.append("older video details")
     revenue = None
     if os.getenv("YOUTUBE_MONETARY") == "1":
-        try:
-            r = api(url,token,dict(params,metrics="estimatedRevenue",currency="USD"))
-            if r.get("rows"):
-                revenue = r["rows"][0][0]
-        except Exception:
-            pass
+        r = historical("revenue",dict(params,metrics="estimatedRevenue",currency="USD"))
+        if r.get("rows"):
+            revenue = r["rows"][0][0]
     data = {"channel":channel,"totals":totals,"daily":daily.get("rows",[]),"videos":rows,"meta":video_meta,
-            "revenue":revenue,"start":start.isoformat(),"end":end.isoformat(),"stamp":datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            "current_likes":current_likes,"current_like_video_count":len(current_ids),
+            "historical_errors":historical_errors,"revenue":revenue,"start":start.isoformat(),"end":end.isoformat(),
+            "stamp":datetime.now(timezone.utc).isoformat(timespec="seconds")}
     with LOCK:
         CACHE[("youtube",period)] = (monotonic(),data)
     return data
@@ -129,27 +148,41 @@ def render_youtube(period="30"):
     try:
         d = youtube_report(period)
     except Exception:
-        return filters+panel("YouTube reports unavailable",'<p>Check that OAuth authorized the Booparoo Buddies channel that owns video SEXedd-UnO4, API access and quota. No zeroes are inferred.</p>')
+        return filters+panel("YouTube reports unavailable",'<p>Check that OAuth authorized the Boparoo Buddies channel that owns video SEXedd-UnO4, API access and quota. No zeroes are inferred.</p>')
     if d is None:
-        return filters+panel("Connect YouTube",'<p>Authorize Booparoo Buddies using read-only YouTube OAuth credentials. Once configured, this page retrieves real channel analytics on demand.</p>')
+        return filters+panel("Connect YouTube",'<p>Authorize Boparoo Buddies using read-only YouTube OAuth credentials. Once configured, this page retrieves real channel analytics on demand.</p>')
     totals=d["totals"]; stats=d["channel"].get("statistics",{})
     def val(k):
         return totals.get(k,"—")
-    cards = "".join(tile(label,value,detail) for label,value,detail in [
-        ("Views",val("views"),"Selected period"),("Watch minutes",val("estimatedMinutesWatched"),"Selected period"),
-        ("Average view duration",val("averageViewDuration"),"Seconds"),("Likes",val("likes"),"Selected period"),
-        ("Subscribers gained",val("subscribersGained"),"Selected period"),("Subscribers lost",val("subscribersLost"),"Selected period"),
+    current = "".join(tile(label,value,detail) for label,value,detail in [
+        ("Lifetime channel views",stats.get("viewCount","—"),"Latest available YouTube Data API count"),
+        ("Likes on listed recent videos",d["current_likes"] if d["current_likes"] is not None else "—",f"Current likes across {d['current_like_video_count']} recent / original videos"),
         ("Channel subscribers",stats.get("subscriberCount","—") if not stats.get("hiddenSubscriberCount") else "—","Current channel count"),
+        ("Published videos",stats.get("videoCount","—"),"Public videos")])
+    cards = "".join(tile(label,value,detail) for label,value,detail in [
+        ("Views",val("views"),"Processed selected period"),("Watch minutes",val("estimatedMinutesWatched"),"Processed selected period"),
+        ("Average view duration",val("averageViewDuration"),"Seconds"),("Likes",val("likes"),"Processed selected period"),
+        ("Shares",val("shares"),"Processed selected period"),
+        ("Subscribers gained",val("subscribersGained"),"Processed selected period"),("Subscribers lost",val("subscribersLost"),"Processed selected period"),
         ("Estimated revenue","—" if d["revenue"] is None else f"USD {d['revenue']:,.2f}","Not cash received")])
     videos=[]
     for row in d["videos"]:
         ident=row[0]; item=d["meta"].get(ident,{})
-        videos.append([item.get("snippet",{}).get("title",ident),row[1],row[2],row[3],row[4],item.get("statistics",{}).get("viewCount","—")])
+        stats_item=item.get("statistics",{})
+        videos.append([item.get("snippet",{}).get("title",ident),row[1],row[2],row[3],row[4],row[7] if len(row)>7 else "—",stats_item.get("viewCount","—"),stats_item.get("likeCount","—")])
     reported={row[0] for row in d["videos"]}
     for ident,item in d["meta"].items():
         if ident not in reported:
-            videos.append([item.get("snippet",{}).get("title",ident),"—","—","—","—",item.get("statistics",{}).get("viewCount","—")])
-    return filters+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Requested '+esc(d["start"])+' to '+esc(d["end"])+' · Retrieved '+esc(d["stamp"])+'</p><div class="kpis">'+cards+'</div>'+panel("Videos (first Short, top 50 by period views and recent uploads)",table(["Video","Views","Watch minutes","Avg. seconds","Likes","Lifetime views"],videos))+panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))+'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>'
+            videos.append([item.get("snippet",{}).get("title",ident),"—","—","—","—","—",item.get("statistics",{}).get("viewCount","—"),item.get("statistics",{}).get("likeCount","—")])
+    warning = '<p>Some historical reports are unavailable. Current channel and video statistics remain visible.</p>' if d["historical_errors"] else ''
+    return ('<p>'+esc(d["channel"]["snippet"]["title"])+' · Retrieved '+esc(d["stamp"])+' (cached up to five minutes)</p>'
+            +'<h2>Current performance</h2><p>Latest available counts from YouTube Data API; not filtered by date. Shares are only available through processed analytics.</p>'
+            +'<div class="kpis">'+current+'</div>'
+            +'<h2>Historical analytics</h2>'+filters+'<p>Requested '+esc(d["start"])+' to '+esc(d["end"])+'. Processed analytics may lag behind current counts; missing values are shown as —.</p>'
+            +warning+'<div class="kpis">'+cards+'</div>'
+            +panel("Videos (first Short, top 50 by period views and recent uploads)",table(["Video","Period views","Watch minutes","Avg. seconds","Period likes","Period shares","Lifetime views","Current likes"],videos))
+            +panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))
+            +'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>')
 
 def normalized(v):
     return re.sub(r"[^a-z0-9]+"," ",str(v or "").lower()).strip()
