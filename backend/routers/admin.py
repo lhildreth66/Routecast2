@@ -74,7 +74,7 @@ async def list_users(
             name=user.get("name"),
             email_verified=user.get("email_verified", False),
             created_at=user["created_at"],
-            subscription_status=SubscriptionStatus(user.get("subscription_status", "inactive")),
+            subscription_status=user.get("subscription_status") or SubscriptionStatus.INACTIVE.value,
             subscription_plan=user.get("subscription_plan") or SubscriptionPlan.FREE.value,
             subscription_provider=user.get("subscription_provider"),
             subscription_expiration=user.get("subscription_expiration"),
