@@ -129,11 +129,14 @@ def customer_date(user):
     return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
 
 
-def render_customers(key, page, sort="created_at", direction="desc"):
+def render_customers(key, page, sort="created_at", direction="desc", product="routecast", endpoint=None):
+    title = html.escape(APPS[product][0])
+    app_path = "/apps/" + product
+    endpoint = endpoint or URL.removesuffix("/stats") + "/users"
     per_page = 25
 
     def fetch(batch, size):
-        url = URL.removesuffix("/stats") + f"/users?page={batch}&per_page={size}"
+        url = endpoint + f"?page={batch}&per_page={size}"
         request = Request(url, headers={"X-Admin-Key": key, "Accept": "application/json"})
         with urlopen(request, timeout=20) as response:
             return json.load(response)
@@ -152,7 +155,7 @@ def render_customers(key, page, sort="created_at", direction="desc"):
             if sort == "created_at":
                 return customer_date(user)
             if sort == "email_verified":
-                return bool(user.get(sort))
+                return user.get(sort)
             value = user.get(sort)
             return value.casefold() if value and value != "—" else None
 
@@ -185,7 +188,7 @@ def render_customers(key, page, sort="created_at", direction="desc"):
             user.get("name") or "—",
             user["email"],
             user["created_at"][:10],
-            "Verified" if user.get("email_verified") else "Unverified",
+            {True: "Verified", False: "Unverified"}.get(user.get("email_verified"), "Unknown"),
             user["subscription_status"].replace("_", " ").capitalize(),
         )
         cells = "".join(f"<td>{html.escape(value)}</td>" for value in values)
@@ -194,7 +197,7 @@ def render_customers(key, page, sort="created_at", direction="desc"):
         rows.append('<tr><td colspan="5">No accounts on this page.</td></tr>')
 
     def page_link(number, column=sort, order=direction):
-        return f"/apps/routecast?customers={number}&amp;sort={column}&amp;direction={order}"
+        return f"{app_path}?customers={number}&amp;sort={column}&amp;direction={order}"
 
     headings = []
     for column, label in CUSTOMER_COLUMNS.items():
@@ -209,7 +212,7 @@ def render_customers(key, page, sort="created_at", direction="desc"):
     next_page = f'<a href="{page_link(page + 1)}">Next page</a>' if page * per_page < data["total"] else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RouteCast customers</title><style>
+<title>{title} customers</title><style>
 body{{font:1rem system-ui;color:#132640;background:#f1f5fa;margin:0}}
 main{{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}}
 .table{{overflow:auto;background:white;border-radius:.75rem}}
@@ -217,11 +220,11 @@ table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{padding:.85re
 th a{{color:inherit;text-underline-offset:.2em}}
 nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
 </style></head><body><main>
-<a href="/apps/routecast">Back to RouteCast dashboard</a>
-<h1>RouteCast customers</h1>
+<a href="{app_path}">Back to {title} dashboard</a>
+<h1>{title} customers</h1>
 {recent_summary}
 <p>{data["total"]:,} registered accounts, including accounts without subscriptions. Click a column header to sort.</p>
-<div class="table"><table aria-label="Registered RouteCast customers"><thead><tr>
+<div class="table"><table aria-label="Registered {title} customers"><thead><tr>
 {"".join(headings)}
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 <nav aria-label="Customer pages">{previous}<span>Page {page}</span>{next_page}</nav>
@@ -316,6 +319,8 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
             body = render_web(selected, web_data, period, web_error) + body
     elif selected != "portfolio":
         body = render_endoscopy(selected) + render_revenuecat(selected) + render_play(selected) + render_marketing(selected) + body
+    if selected == "emergent-vpn":
+        body = '<p><a class="refresh" href="/apps/emergent-vpn?customers=1">View Customers</a></p>' + body
     if selected == "hildreth-technology":
         body = ('<section class="panel"><h2>Live website visitors</h2>'
                 '<p>Active visitors by country over the last 30 minutes.</p>'
@@ -360,6 +365,36 @@ def handler(key, password):
             selected = parsed.path[len("/apps/"):]
             if selected not in APPS:
                 return self.reply(404, b"Not found")
+            customer_page = parse_qs(parsed.query).get("customers")
+            if customer_page and selected in {'routecast', 'emergent-vpn'}:
+                page = customer_page[0]
+                if not page.isascii() or not page.isdecimal() or len(page) > 6 or int(page) < 1:
+                    return self.reply(400, b"Invalid customer page")
+                endpoint = None
+                customer_key = key
+                if selected == "emergent-vpn":
+                    endpoint = os.getenv("EMERGENT_CUSTOMERS_URL", "").strip()
+                    customer_key = os.getenv("EMERGENT_CUSTOMERS_KEY", "").strip()
+                    if not endpoint.startswith("https://"):
+                        return self.reply(503, b"Emergent VPN customer endpoint is not configured")
+                if not customer_key:
+                    return self.reply(503, b"Customer data credentials are not configured")
+                try:
+                    params = parse_qs(parsed.query)
+                    sort = params.get("sort", ["created_at"])[0]
+                    direction = params.get("direction", ["desc"])[0]
+                    if sort not in CUSTOMER_COLUMNS or direction not in {"asc", "desc"}:
+                        return self.reply(400, b"Invalid customer sort")
+                    return self.reply(200, render_customers(customer_key, int(page), sort, direction, selected, endpoint))
+                except HTTPError as error:
+                    print(f"Customer request failed: upstream HTTP {error.code}", flush=True)
+                    return self.reply(502, f"Customer service returned HTTP {error.code}.".encode())
+                except (URLError, TimeoutError):
+                    print("Customer request failed: connection error or timeout", flush=True)
+                    return self.reply(502, b"Could not connect to the Customer service.")
+                except Exception as error:
+                    print(f"Customer response could not be displayed: {type(error).__name__}", flush=True)
+                    return self.reply(502, b"The backend responded, but its customer data could not be displayed.")
             if selected != "routecast":
                 period = parse_qs(parsed.query).get("period", ["30"])[0]
                 if period not in PERIODS:
@@ -372,29 +407,6 @@ def handler(key, password):
                     except Exception:
                         failed = True
                 return self.reply(200, render_portfolio(selected, data, period, failed))
-            customer_page = parse_qs(parsed.query).get("customers")
-            if customer_page:
-                page = customer_page[0]
-                if not page.isascii() or not page.isdecimal() or len(page) > 6 or int(page) < 1:
-                    return self.reply(400, b"Invalid customer page")
-                if not key:
-                    return self.reply(503, b"RouteCast customer data is not configured")
-                try:
-                    params = parse_qs(parsed.query)
-                    sort = params.get("sort", ["created_at"])[0]
-                    direction = params.get("direction", ["desc"])[0]
-                    if sort not in CUSTOMER_COLUMNS or direction not in {"asc", "desc"}:
-                        return self.reply(400, b"Invalid customer sort")
-                    return self.reply(200, render_customers(key, int(page), sort, direction))
-                except HTTPError as error:
-                    print(f"RouteCast customer request failed: upstream HTTP {error.code}", flush=True)
-                    return self.reply(502, f"RouteCast customer service returned HTTP {error.code}.".encode())
-                except (URLError, TimeoutError):
-                    print("RouteCast customer request failed: connection error or timeout", flush=True)
-                    return self.reply(502, b"Could not connect to the RouteCast customer service.")
-                except Exception as error:
-                    print(f"RouteCast customer response could not be displayed: {type(error).__name__}", flush=True)
-                    return self.reply(502, b"RouteCast responded, but its customer data could not be displayed.")
             try:
                 if key:
                     data = fetch_stats(key)
