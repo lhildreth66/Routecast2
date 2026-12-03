@@ -100,6 +100,9 @@ def collection():
                      serverSelectionTimeoutMS=3000, connectTimeoutMS=3000,
                      socketTimeoutMS=3000) as client:
         with timeout(8):
+            auth = client.admin.command("connectionStatus").get("authInfo",{})
+            if len(auth.get("authenticatedUsers",[])) != 1 or auth.get("authenticatedUserRoles",[]) != [{"role":"readWrite","db":"hildreth_owner_cozy"}]:
+                raise ValueError("Dedicated order database readWrite role required")
             yield client["hildreth_owner_cozy"]["payhip_events"]
 
 
@@ -133,7 +136,7 @@ def summary():
         ],maxTimeMS=2500))
         rows = list(coll.find({}, {"_id":1,"transaction":1,"kind":1,"event_at":1,
                                   "currency":1,"price":1,"refund":1,"quantity":1,"seen":1,"charged":1})
-                    .sort([("event_at",-1),("_id",-1)]).limit(50).max_time_ms(2500))
+                    .sort([("seen",1),("event_at",-1),("_id",-1)]).limit(50).max_time_ms(2500))
     return {"total":total,"unread":unread,"refunds":refunds,"gross":gross,"rows":rows}
 
 
@@ -182,7 +185,7 @@ def render_orders(csrf=""):
         + "</tr></thead><tbody>"+"".join(rows)+"</tbody></table></div>")
     return (head+f'<p>{esc(TITLE)} · New orders remain flagged until marked seen.</p>'
             +f'<div class="kpis">{cards}</div><p>Reported gross paid amount (book-only carts, before refunds and fees): {gross}</p>'
-            +table+'<p>Only events received after webhook activation are counted. Amounts for mixed-product carts are not attributed to the book. Refund events are separate, not net revenue. Payhip may include purchases made directly on its product page; website referral is not verified by this feed.</p>'
+            +table+'<p>Latest 50 events, unread paid orders first. Only events received after webhook activation are counted. Amounts for mixed-product carts are not attributed to the book. Refund events are separate, not net revenue. Payhip may include purchases made directly on its product page; website referral is not verified by this feed.</p>'
             +link+'</section>')
 
 
@@ -196,3 +199,30 @@ def render_alert():
     if count == 0:
         return '<p><a href="/apps/cozy-willow-press#book-orders">Cozy Willow Press orders · No unread orders</a></p>'
     return f'<section class="panel"><h2>New book orders: {count:,}</h2><a class="refresh" href="/apps/cozy-willow-press#book-orders">View Cozy Willow Press orders</a></section>'
+
+
+ALERT_JS = b"""(() => {
+  const panel = document.getElementById('cozy-order-alert');
+  if (!panel) return;
+  let running = false;
+  async function refresh() {
+    if (running || document.hidden) return;
+    running = true;
+    try {
+      const response = await fetch('/internal/cozy-order-alert', {cache: 'no-store', credentials: 'same-origin'});
+      if (response.ok) panel.innerHTML = await response.text();
+      else panel.textContent = 'Order notifications unavailable; refresh or sign in again.';
+    } catch (_) {
+      panel.textContent = 'Order notifications unavailable; refresh to retry.';
+    } finally { running = false; }
+  }
+  setInterval(refresh, 60000);
+  document.addEventListener('visibilitychange', refresh);
+})();"""
+
+
+def alert_panel():
+    if not configured():
+        return ""
+    return ('<div id="cozy-order-alert" aria-live="polite">'+render_alert()+'</div>'
+            '<script src="/cozy-order-alert.js" defer></script>')
