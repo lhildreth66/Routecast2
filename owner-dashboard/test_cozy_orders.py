@@ -110,7 +110,9 @@ class CozyTests(unittest.TestCase):
                     post(hook,p)
                 self.assertEqual(err.exception.code,403)
                 save.assert_not_called()
-                with post(hook,event()) as response:
+                valid = event()
+                valid["date"] = int(datetime.now(timezone.utc).timestamp())
+                with post(hook,valid) as response:
                     self.assertEqual(response.status,200)
                 save.assert_called_once()
                 with self.assertRaises(HTTPError) as err:
