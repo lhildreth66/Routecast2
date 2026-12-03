@@ -176,8 +176,13 @@ class ReceiptVerifyResponse(BaseModel):
 
 # ==================== Admin Models ====================
 
+class AdminUserResponse(UserResponse):
+    # The directory must be able to display historical plan labels from MongoDB.
+    subscription_plan: str
+
+
 class AdminUserListResponse(BaseModel):
-    users: List[UserResponse]
+    users: List[AdminUserResponse]
     total: int
     page: int
     per_page: int
