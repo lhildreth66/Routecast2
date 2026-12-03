@@ -28,6 +28,7 @@ URL = "https://routecast-backend.onrender.com/api/admin/stats"
 # Website status is not a confirmation of App Store / Google Play availability.
 APPS = {
     "hildreth-technology": ("HildrethTechnology.com", "Live", "Corporate website"),
+    "cozy-willow-press": ("Cozy Willow Press", "Live", "Bookstore"),
     "routecast": ("RouteCast", "Live", "Travel & weather"),
     "emergent-vpn": ("Emergent VPN", "Live", "Privacy & networking"),
     "medpolicyref": ("MedPolicyRef", "Live", "Medical policy SaaS"),
@@ -41,6 +42,7 @@ APPS = {
 # Owner-confirmed product types; store publication status still requires verification.
 PRODUCT_TYPES = {
     "hildreth-technology": "Website",
+    "cozy-willow-press": "Website",
     "routecast": "Mobile app",
     "emergent-vpn": "Mobile app",
     "endoscopy-nurse-pro": "Mobile app",
@@ -179,7 +181,13 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
         if PRODUCT_TYPES[selected] == "Website" and web_data is not None:
             body = '<h2>Additional metrics — connection pending</h2>' + body
     if selected != "portfolio" and PRODUCT_TYPES[selected] == "Website":
-        if selected == "tikhooks2":
+        if selected == "cozy-willow-press":
+            clicks = web_data.get("buy_pdf_clicks") if web_data is not None else None
+            count = "Unavailable" if clicks is None else f"{clicks:,}"
+            store_panel = (f'<section class="panel"><h2>Buy PDF clicks</h2><p>{count}</p>'
+                           '<p>Clicks to the Payhip product page during the selected period.</p></section>')
+            body = render_web(selected, web_data, period, web_error) + store_panel
+        elif selected == "tikhooks2":
             body = render_tikhooks(web_data) + render_web(selected, web_data, period, web_error)
         else:
             body = render_web(selected, web_data, period, web_error) + body
