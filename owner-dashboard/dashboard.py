@@ -21,7 +21,9 @@ from marketing_view import render_marketing
 from revenuecat_view import render_revenuecat
 from play_earnings import render_play
 from endoscopy_view import render_endoscopy
+import cozy_orders
 from pwa import ASSETS, HEAD
+ASSETS["/cozy-order-alert.js"] = ("application/javascript", cozy_orders.ALERT_JS)
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -283,7 +285,7 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
     if selected == "portfolio":
         title = "Business portfolio"
         subtitle = "All products · private analytics and customer insights"
-        body = render_overview(APPS, PRODUCT_TYPES)
+        body = cozy_orders.alert_panel() + render_overview(APPS, PRODUCT_TYPES)
         css += PORTFOLIO_CSS
     elif selected in ("amazon-kdp", "youtube-content"):
         title = APPS[selected][0] + " Dashboard"
@@ -323,7 +325,7 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
             count = "Unavailable" if clicks is None else f"{clicks:,}"
             store_panel = (f'<section class="panel"><h2>Buy PDF clicks</h2><p>{count}</p>'
                            '<p>Clicks to the Payhip product page during the selected period.</p></section>')
-            body = render_web(selected, web_data, period, web_error) + store_panel
+            body = cozy_orders.alert_panel() + cozy_orders.render_orders(csrf) + render_web(selected, web_data, period, web_error) + store_panel
         elif selected == "tikhooks2":
             body = render_tikhooks(web_data) + render_web(selected, web_data, period, web_error)
         else:
@@ -342,6 +344,7 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
 def handler(key, password):
     expected = ("Basic " + base64.b64encode(("owner:" + password).encode()).decode()).encode()
     csrf = hmac.new(password.encode(), b"kdp-report-upload-v1", "sha256").hexdigest()
+    cozy_csrf = hmac.new(password.encode(), b"cozy-order-seen-v1", "sha256").hexdigest()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -364,6 +367,8 @@ def handler(key, password):
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
                 return self.reply(401, b"Login required", True)
             parsed = urlsplit(self.path)
+            if parsed.path == "/internal/cozy-order-alert":
+                return self.reply(200, cozy_orders.render_alert().encode("utf-8"))
             if parsed.path == "/internal/live-visitor-map":
                 try:
                     report = realtime_countries()
@@ -423,7 +428,7 @@ def handler(key, password):
                         data = ga4_report(selected, period)
                     except Exception:
                         failed = True
-                return self.reply(200, render_portfolio(selected, data, period, failed))
+                return self.reply(200, render_portfolio(selected, data, period, failed, csrf=cozy_csrf if selected == "cozy-willow-press" else ""))
             try:
                 if key:
                     data = fetch_stats(key)
@@ -437,9 +442,59 @@ def handler(key, password):
                 return self.reply(502, render())
             self.reply(200, body)
         def do_POST(self):
+            path = urlsplit(self.path).path
+            if path.startswith(cozy_orders.HOOK_PATH):
+                # Payhip cannot send owner Basic auth. Only this exact secret
+                # endpoint accepts external POSTs; it never returns order data.
+                if not cozy_orders.authenticate_path(path):
+                    return self.reply(404, b"Not found")
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= cozy_orders.MAX_BODY or self.headers.get("Content-Type","").split(";")[0].strip().lower() != "application/json":
+                        return self.reply(400,b"Invalid webhook")
+                    self.connection.settimeout(10)
+                    body = self.rfile.read(length)
+                    if len(body) != length:
+                        return self.reply(400,b"Invalid webhook")
+                    payload = json.loads(body)
+                    if not isinstance(payload,dict) or not cozy_orders.authenticate_payload(payload):
+                        return self.reply(403,b"Invalid webhook")
+                    event = cozy_orders.normalize(payload)
+                    if event is not None:
+                        cozy_orders.save_event(event)
+                except (ValueError, TypeError, OverflowError):
+                    return self.reply(400,b"Invalid webhook")
+                except Exception:
+                    return self.reply(503,b"Webhook storage unavailable")
+                return self.reply(200,b"OK",content_type="text/plain")
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
                 return self.reply(401, b"Login required", True)
-            if urlsplit(self.path).path != "/apps/amazon-kdp/import":
+            if path == "/apps/cozy-willow-press/orders/seen":
+                try:
+                    length = int(self.headers.get("Content-Length","0"))
+                    if not 0 < length <= 2048 or self.headers.get("Content-Type","").split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+                        return self.reply(400,b"Invalid order request")
+                    self.connection.settimeout(10)
+                    body = self.rfile.read(length)
+                    if len(body) != length:
+                        return self.reply(400,b"Invalid order request")
+                    fields = parse_qs(body.decode(), max_num_fields=2)
+                    if set(fields) != {"csrf","id"} or any(len(v)!=1 for v in fields.values()):
+                        return self.reply(400,b"Invalid order request")
+                    if not hmac.compare_digest(fields["csrf"][0].encode(),cozy_csrf.encode()):
+                        return self.reply(403,b"Invalid order token")
+                    cozy_orders.mark_seen(fields["id"][0])
+                except ValueError:
+                    return self.reply(400,b"Invalid order request")
+                except Exception:
+                    return self.reply(503,b"Order update unavailable")
+                self.send_response(303)
+                self.send_header("Location","/apps/cozy-willow-press#book-orders")
+                self.send_header("Cache-Control","no-store")
+                self.send_header("Content-Length","0")
+                self.end_headers()
+                return
+            if path != "/apps/amazon-kdp/import":
                 return self.reply(404, b"Not found")
             try:
                 content_type = self.headers.get("Content-Type", "")

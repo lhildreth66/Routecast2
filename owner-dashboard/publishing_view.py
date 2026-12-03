@@ -19,7 +19,7 @@ from google.auth.transport.requests import Request as GoogleRequest
 from pymongo import MongoClient
 from openpyxl import load_workbook
 
-BOOKS = ("Little Cozy Escapes", "Mighty Machines Coloring Book")
+BOOKS = ("Little Cozy Escapes", "Mighty Machines Coloring Book", "Before You Sign That Travel Nurse Contract")
 INITIAL_VIDEO_ID = "SEXedd-UnO4"
 YT_ENV = ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")
 YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly",
