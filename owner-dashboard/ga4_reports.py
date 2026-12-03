@@ -10,6 +10,7 @@ PROPERTIES = {
     "hildreth-technology": "GA4_HILDRETH_PROPERTY_ID",
     "patriot-news-us": "GA4_PATRIOT_PROPERTY_ID",
     "tikhooks2": "GA4_TIKHOOKS_PROPERTY_ID",
+    "cozy-willow-press": "GA4_COZY_WILLOW_PROPERTY_ID",
     "medpolicyref": "GA4_MEDPOLICYREF_PROPERTY_ID",
 }
 PERIODS = {"today": "today", "7": "6daysAgo", "30": "29daysAgo", "90": "89daysAgo"}
@@ -25,7 +26,8 @@ CACHE = {}
 LOCK = Lock()
 
 def property_id(product):
-    value = os.getenv(PROPERTIES.get(product, ""), "").strip()
+    default = "567007549" if product == "cozy-willow-press" else ""
+    value = os.getenv(PROPERTIES.get(product, ""), default).strip()
     return value if re.fullmatch(r"[1-9][0-9]{0,15}", value) else None
 
 def report(product, period="30"):
@@ -40,12 +42,15 @@ def report(product, period="30"):
             return cached[1]
     from google.analytics.data_v1beta import BetaAnalyticsDataClient
     from google.analytics.data_v1beta.types import RunReportRequest, DateRange, Metric, Dimension, OrderBy
+    from google.analytics.data_v1beta.types import Filter, FilterExpression
     import google.auth
     credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/analytics.readonly"])
     client = BetaAnalyticsDataClient(credentials=credentials)
-    def query(metrics, dimension=None):
+    def query(metrics, dimension=None, dimension_filter=None):
         options = dict(property="properties/" + prop, date_ranges=[DateRange(start_date=start, end_date="today")],
                        metrics=[Metric(name=m) for m in metrics], limit=100 if dimension=="date" else 10)
+        if dimension_filter is not None:
+            options["dimension_filter"] = dimension_filter
         if dimension:
             options["dimensions"] = [Dimension(name=dimension)]
             if dimension=="date":
@@ -70,6 +75,17 @@ def report(product, period="30"):
     except Exception:
         acquisition = {}
     result = {"totals": totals, "groups": groups, "acquisition": acquisition, "fetched": datetime.now(timezone.utc).isoformat(), "period": period}
+    if product == "cozy-willow-press":
+        event_filter = FilterExpression(filter=Filter(
+            field_name="eventName",
+            string_filter=Filter.StringFilter(value="buy_pdf_click", match_type=Filter.StringFilter.MatchType.EXACT),
+        ))
+        try:
+            clicks = query(["eventCount"], dimension_filter=event_filter)
+            if clicks is not None:
+                result["buy_pdf_clicks"] = int(clicks[0].metric_values[0].value) if clicks else 0
+        except Exception:
+            result["buy_pdf_clicks"] = None
     if product == "tikhooks2":
         from tikhooks_view import collect_journey
         try:

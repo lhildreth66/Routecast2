@@ -9,12 +9,14 @@ import html
 import json
 import os
 import secrets
+from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 from publishing_view import render_youtube, render_kdp, parse_report, save_kdp, MAX_UPLOAD, PERIODS as CREATOR_PERIODS
 from urllib.parse import urlsplit, parse_qs
 from ga4_reports import report as ga4_report, PERIODS
 from web_view import render_web
+from live_map import realtime_countries, render_live_map
 from marketing_view import render_marketing
 from revenuecat_view import render_revenuecat
 from play_earnings import render_play
@@ -23,6 +25,7 @@ from pwa import ASSETS, HEAD
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 URL = "https://routecast-backend.onrender.com/api/admin/stats"
@@ -31,6 +34,7 @@ URL = "https://routecast-backend.onrender.com/api/admin/stats"
 # Website status is not a confirmation of App Store / Google Play availability.
 APPS = {
     "hildreth-technology": ("HildrethTechnology.com", "Live", "Corporate website"),
+    "cozy-willow-press": ("Cozy Willow Press", "Live", "Bookstore"),
     "routecast": ("RouteCast", "Live", "Travel & weather"),
     "emergent-vpn": ("Emergent VPN", "Live", "Privacy & networking"),
     "medpolicyref": ("MedPolicyRef", "Live", "Medical policy SaaS"),
@@ -46,6 +50,7 @@ APPS = {
 # Owner-confirmed product types; store publication status still requires verification.
 PRODUCT_TYPES = {
     "hildreth-technology": "Website",
+    "cozy-willow-press": "Website",
     "routecast": "Mobile app",
     "emergent-vpn": "Mobile app",
     "endoscopy-nurse-pro": "Mobile app",
@@ -111,6 +116,128 @@ def fetch_stats(key):
     with urlopen(request, timeout=20) as response:
         return json.load(response)
 
+CUSTOMER_COLUMNS = {
+    "name": "Name",
+    "email": "Email",
+    "created_at": "Registered",
+    "email_verified": "Email verification",
+    "subscription_status": "Subscription status",
+}
+
+
+def customer_date(user):
+    value = user.get("created_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+
+
+def render_customers(key, page, sort="created_at", direction="desc", product="routecast", endpoint=None):
+    title = html.escape(APPS[product][0])
+    app_path = "/apps/" + product
+    endpoint = endpoint or URL.removesuffix("/stats") + "/users"
+    per_page = 25
+
+    def fetch(batch, size):
+        url = endpoint + f"?page={batch}&per_page={size}"
+        request = Request(url, headers={"X-Admin-Key": key, "Accept": "application/json"})
+        with urlopen(request, timeout=20) as response:
+            return json.load(response)
+
+    if (sort, direction) == ("created_at", "desc"):
+        data = fetch(page, per_page)
+        accounts = page_accounts = data["users"]
+    else:
+        batch_size = 100
+        data = fetch(1, batch_size)
+        accounts = list(data["users"])
+        for batch in range(2, (data["total"] + batch_size - 1) // batch_size + 1):
+            accounts.extend(fetch(batch, batch_size)["users"])
+
+        def sort_value(user):
+            if sort == "created_at":
+                return customer_date(user)
+            if sort == "email_verified":
+                return user.get(sort)
+            value = user.get(sort)
+            return value.casefold() if value and value != "—" else None
+
+        sortable, missing = [], []
+        for user in accounts:
+            value = sort_value(user)
+            if value is None:
+                missing.append(user)
+            else:
+                sortable.append((value, user))
+        sortable.sort(key=lambda entry: entry[0], reverse=direction == "desc")
+        ordered = [user for _, user in sortable] + missing
+        page_accounts = ordered[(page - 1) * per_page:page * per_page]
+
+    recent_summary = ""
+    if page == 1:
+        threshold = datetime.now(timezone.utc) - timedelta(hours=72)
+        dates = [customer_date(user) for user in accounts]
+        recent = sum(date is not None and date >= threshold for date in dates)
+        complete = data["total"] <= len(accounts)
+        bound = "" if complete else "At least "
+        recent_summary = f"<p><strong>{bound}{recent:,}</strong> registrations dated in the last 72 hours"
+        if not complete:
+            recent_summary += " among the newest 25 accounts"
+        recent_summary += ".</p>"
+
+    rows = []
+    for user in page_accounts:
+        values = (
+            user.get("name") or "—",
+            user["email"],
+            user["created_at"][:10],
+            {True: "Verified", False: "Unverified"}.get(user.get("email_verified"), "Unknown"),
+            user["subscription_status"].replace("_", " ").capitalize(),
+        )
+        cells = "".join(f"<td>{html.escape(value)}</td>" for value in values)
+        rows.append(f"<tr>{cells}</tr>")
+    if not rows:
+        rows.append('<tr><td colspan="5">No accounts on this page.</td></tr>')
+
+    def page_link(number, column=sort, order=direction):
+        return f"{app_path}?customers={number}&amp;sort={column}&amp;direction={order}"
+
+    headings = []
+    for column, label in CUSTOMER_COLUMNS.items():
+        selected = column == sort
+        next_direction = "desc" if selected and direction == "asc" else "asc"
+        state = ("ascending" if direction == "asc" else "descending") if selected else None
+        aria = f' aria-sort="{state}"' if state else ""
+        arrow = (' ↑' if direction == "asc" else ' ↓') if selected else ''
+        headings.append(f'<th scope="col"{aria}><a href="{page_link(1, column, next_direction)}">{label}<span aria-hidden="true">{arrow}</span></a></th>')
+
+    previous = f'<a href="{page_link(page - 1)}">Previous page</a>' if page > 1 else ""
+    next_page = f'<a href="{page_link(page + 1)}">Next page</a>' if page * per_page < data["total"] else ""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} customers</title><style>
+body{{font:1rem system-ui;color:#132640;background:#f1f5fa;margin:0}}
+main{{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}}
+.table{{overflow:auto;background:white;border-radius:.75rem}}
+table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{padding:.85rem;border-bottom:1px solid #dce6f3}}
+th a{{color:inherit;text-underline-offset:.2em}}
+nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
+</style></head><body><main>
+<a href="{app_path}">Back to {title} dashboard</a>
+<h1>{title} customers</h1>
+{recent_summary}
+<p>{data["total"]:,} registered accounts, including accounts without subscriptions. Click a column header to sort.</p>
+<div class="table"><table aria-label="Registered {title} customers"><thead><tr>
+{"".join(headings)}
+</tr></thead><tbody>{"".join(rows)}</tbody></table></div>
+<nav aria-label="Customer pages">{previous}<span>Page {page}</span>{next_page}</nav>
+</main></body></html>""".encode("utf-8")
+
+
 def render(data=None, selected='routecast', include_reports=True):
     metrics = counts(data) if data is not None else {}
     def tile(label, description, accent=False):
@@ -123,6 +250,7 @@ def render(data=None, selected='routecast', include_reports=True):
         tile("Free trials", "Trialing accounts"),
         tile("Direct / Stripe", "Active direct accounts"),
         tile("All active accounts", "All providers"),
+        tile("Registered accounts", "All registrations"),
     ])
     labels = ["Apple App Store", "Google Play", "Direct / Stripe", "Manually granted", "Provider not identified"]
     colors = ["#1561d8", "#3aa7eb", "#8456d9", "#a5afbd", "#d97706"]
@@ -143,11 +271,11 @@ def render(data=None, selected='routecast', include_reports=True):
     total_display = f"{total:,}" if data is not None else "—"
     stamp = html.escape(str(data["timestamp"])) if data is not None else "Unavailable — refresh after checking backend access"
     state = "Live backend snapshot" if data is not None else "Live data unavailable"
-    extra = "".join(tile(k, d) for k,d in [("Registered accounts","All registrations"),("Verified accounts","Verified email"),("Manually granted","Complimentary / admin"),("Provider not identified","Difference from listed providers")])
+    extra = "".join(tile(k, d) for k,d in [("Verified accounts","Verified email"),("Manually granted","Complimentary / admin"),("Provider not identified","Difference from listed providers")])
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RouteCast Owner Dashboard</title>{HEAD}
 <style>
 *{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:#f3f6fb;color:#12243e;font:15px system-ui,sans-serif}}.layout{{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}}aside{{background:linear-gradient(170deg,#102b4e,#0c1e36);color:#fff;padding:26px 16px;border-right:1px solid #dce6f3}}.brand{{font-size:26px;font-weight:850;letter-spacing:-1px;margin:0 0 32px 10px}}.brand span{{color:#62c6ef}}nav{{display:grid;gap:6px}}nav a{{color:#e9f1ff;text-decoration:none;padding:12px;border-radius:9px;font-weight:600}}nav a.selected{{background:#1668dc;color:white}}nav a:hover{{background:#dceaff;color:#124eaa}}main{{padding:28px;max-width:1540px;width:100%;margin:auto;align-self:start}}header{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:22px}}h1{{font-size:clamp(24px,3vw,36px);letter-spacing:-.8px;margin:0}}h2{{font-size:19px;margin:0 0 18px}}p{{color:#53677b;line-height:1.55}}header p{{margin:5px 0 0}}.refresh{{background:#1668dc;color:white;padding:11px 16px;border-radius:9px;text-decoration:none;font-weight:650}}.kpis{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}}.tile,.panel{{background:white;border:1px solid #dce4ef;border-radius:12px;box-shadow:0 3px 10px #142d4d09;padding:19px;min-width:0}}.tile.accent{{background:#eaf2ff;border-color:#b7d3fa}}.tile h2{{overflow-wrap:anywhere}}.tile small{{color:#31465e;font-weight:650;font-size:13px}}.tile strong{{display:block;font-size:clamp(25px,3vw,34px);margin:8px 0;letter-spacing:-.5px;font-variant-numeric:tabular-nums}}.tile span{{font-size:12px;color:#61748b}}.columns{{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}}.chart{{display:flex;align-items:center;flex-wrap:wrap;gap:20px}}.ring{{width:160px;height:160px;border-radius:50%;display:grid;place-items:center;flex:none}}.ring-inner{{width:106px;height:106px;border-radius:50%;background:#fff;display:grid;align-content:center;text-align:center;font-size:12px;color:#61748b}}.ring-inner b{{font-size:24px;color:#12243e}}.legend{{flex:1;min-width:190px}}.legend-row{{display:flex;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid #edf1f6;font-size:12px}}.legend-row i{{width:10px;height:10px;border-radius:50%;flex:none}}.legend-row b{{margin-left:auto;white-space:nowrap}}.pending{{border:1px dashed #c9d8eb;border-radius:9px;padding:18px;background:#f8fafd;color:#52677c;line-height:1.6}}.status{{font-size:12px;letter-spacing:.03em;font-weight:650;color:#436688}}footer{{font-size:12px;color:#64758a;line-height:1.65;margin-top:18px}}@media(min-width:1500px){{.kpis{{grid-template-columns:repeat(6,minmax(0,1fr))}}}}@media(max-width:960px){{.layout{{grid-template-columns:1fr}}aside{{border-right:0;border-bottom:1px solid #dce6f3;padding:14px 18px}}.brand{{margin:0 0 8px}}nav{{display:flex;overflow:auto}}nav a{{white-space:nowrap}}main{{padding:18px}}}}@media(max-width:600px){{.columns{{grid-template-columns:1fr}}.kpis{{grid-template-columns:repeat(2,minmax(0,1fr))}}.tile,.panel{{padding:14px}}}}
-</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav><hr style="border:0;border-top:1px solid #dce6f3;margin:20px 0"><nav><a href="#overview">Overview</a><a href="#subscribers">Subscribers</a><a href="#usage">Usage</a><a href="#suggestions">Suggestions</a><a href="#trends">Trends</a><a href="#marketing">Advertising</a></nav></aside><main id="overview"><header><div><h1>RouteCast Owner Dashboard</h1><p>Private analytics and customer insights · <span class="status">{state}</span></p></div><a class="refresh" href="/apps/routecast">Refresh data</a></header><div class="kpis">{cards}</div><div class="columns"><section class="panel" id="subscribers"><h2>Subscriber Sources</h2><div class="chart"><div class="ring" style="background:{ring}"><div class="ring-inner"><b>{total_display}</b>Active account<br>breakdown</div></div><div class="legend">{legend}</div></div></section><section class="panel" id="usage"><h2>Most Used Features</h2><div class="pending">Feature tracking is not connected yet. Rankings will appear here once RouteCast starts receiving verified usage events. No example numbers are shown.</div></section></div><div class="columns"><section class="panel" id="suggestions"><h2>Recent Customer Suggestions</h2><div class="pending">The in-app suggestion form and private feedback inbox are planned. No customer suggestions have been collected through this dashboard yet.</div></section><section class="panel" id="trends"><h2>Recent Trends</h2><div class="pending">Historical subscriber growth, conversions, cancellations and app opens require event collection and reconciled subscription history.</div></section></div><div class="kpis">{extra}</div><div id="marketing">{render_marketing("routecast") if include_reports else ""}{render_play("routecast") if include_reports else ""}</div><footer>Backend snapshot: {stamp}<br>Counts reflect active account records in RouteCast, not independently verified paid transactions. Provider not identified is the positive difference between all active accounts and the four listed provider counts; independent database count queries can also differ during concurrent updates. Trials and grants are separate. Canceled-but-unexpired accounts may be omitted. Reconcile with Apple and Google before treating these as definitive paid counts.</footer></main></div></body></html>""".encode()
+</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav><hr style="border:0;border-top:1px solid #dce6f3;margin:20px 0"><nav><a href="#overview">Overview</a><a href="#subscribers">Subscribers</a><a href="/apps/routecast?customers=1">Customers</a><a href="#usage">Usage</a><a href="#suggestions">Suggestions</a><a href="#trends">Trends</a><a href="#marketing">Advertising</a></nav></aside><main id="overview"><header><div><h1>RouteCast Owner Dashboard</h1><p>Private analytics and customer insights · <span class="status">{state}</span></p></div><div><a class="refresh" href="/apps/routecast?customers=1">View Customers</a> <a class="refresh" href="/apps/routecast">Refresh data</a></div></header><div class="kpis">{cards}</div><div class="columns"><section class="panel" id="subscribers"><h2>Subscriber Sources</h2><div class="chart"><div class="ring" style="background:{ring}"><div class="ring-inner"><b>{total_display}</b>Active account<br>breakdown</div></div><div class="legend">{legend}</div></div></section><section class="panel" id="usage"><h2>Most Used Features</h2><div class="pending">Feature tracking is not connected yet. Rankings will appear here once RouteCast starts receiving verified usage events. No example numbers are shown.</div></section></div><div class="columns"><section class="panel" id="suggestions"><h2>Recent Customer Suggestions</h2><div class="pending">The in-app suggestion form and private feedback inbox are planned. No customer suggestions have been collected through this dashboard yet.</div></section><section class="panel" id="trends"><h2>Recent Trends</h2><div class="pending">Historical subscriber growth, conversions, cancellations and app opens require event collection and reconciled subscription history.</div></section></div><div class="kpis">{extra}</div><div id="marketing">{render_marketing("routecast") if include_reports else ""}{render_play("routecast") if include_reports else ""}</div><footer>Backend snapshot: {stamp}<br>Counts reflect active account records in RouteCast, not independently verified paid transactions. Provider not identified is the positive difference between all active accounts and the four listed provider counts; independent database count queries can also differ during concurrent updates. Trials and grants are separate. Canceled-but-unexpired accounts may be omitted. Reconcile with Apple and Google before treating these as definitive paid counts.</footer></main></div></body></html>""".encode()
 
 def render_portfolio(selected="portfolio", web_data=None, period="30", web_error=False, csrf=""):
     # Reuse the approved dashboard stylesheet, not its data or panels.
@@ -190,12 +318,25 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
         if PRODUCT_TYPES[selected] == "Website" and web_data is not None:
             body = '<h2>Additional metrics — connection pending</h2>' + body
     if selected != "portfolio" and PRODUCT_TYPES[selected] == "Website":
-        if selected == "tikhooks2":
+        if selected == "cozy-willow-press":
+            clicks = web_data.get("buy_pdf_clicks") if web_data is not None else None
+            count = "Unavailable" if clicks is None else f"{clicks:,}"
+            store_panel = (f'<section class="panel"><h2>Buy PDF clicks</h2><p>{count}</p>'
+                           '<p>Clicks to the Payhip product page during the selected period.</p></section>')
+            body = render_web(selected, web_data, period, web_error) + store_panel
+        elif selected == "tikhooks2":
             body = render_tikhooks(web_data) + render_web(selected, web_data, period, web_error)
         else:
             body = render_web(selected, web_data, period, web_error) + body
     elif selected not in ("portfolio", "amazon-kdp", "youtube-content"):
         body = render_endoscopy(selected) + render_revenuecat(selected) + render_play(selected) + render_marketing(selected) + body
+    if selected == "emergent-vpn":
+        body = '<p><a class="refresh" href="/apps/emergent-vpn?customers=1">View Customers</a></p>' + body
+    if selected == "hildreth-technology":
+        body = ('<section class="panel"><h2>Live website visitors</h2>'
+                '<p>Active visitors by country over the last 30 minutes.</p>'
+                '<iframe title="Live visitor map" src="/internal/live-visitor-map" '
+                'style="width:100%;height:390px;border:0"></iframe></section>') + body
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} | Hildreth Technologies</title>{HEAD}<style>{css}</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav></aside><main><header><div><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p></div></header>{body}<footer>Website product status is not confirmation of a live store listing. All customer metrics require authenticated source data. No sample figures appear in the owner console.</footer></main></div></body></html>""".encode("utf-8")
 
 def handler(key, password):
@@ -208,7 +349,8 @@ def handler(key, password):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            frame_policy = "frame-ancestors 'self'" if urlsplit(self.path).path == "/internal/live-visitor-map" else "frame-ancestors 'none'"
+            self.send_header("Content-Security-Policy", f"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; frame-src 'self'; {frame_policy}; base-uri 'none'; form-action 'self'")
             self.send_header("X-Content-Type-Options", "nosniff")
             if challenge:
                 self.send_header("WWW-Authenticate", 'Basic realm="Hildreth Technologies Owner"')
@@ -222,6 +364,12 @@ def handler(key, password):
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
                 return self.reply(401, b"Login required", True)
             parsed = urlsplit(self.path)
+            if parsed.path == "/internal/live-visitor-map":
+                try:
+                    report = realtime_countries()
+                except Exception:
+                    report = None
+                return self.reply(200, render_live_map(report))
             if parsed.path == "/":
                 return self.reply(200, render_portfolio())
             if not parsed.path.startswith("/apps/"):
@@ -234,6 +382,36 @@ def handler(key, password):
                 if period not in CREATOR_PERIODS:
                     return self.reply(400, b"Invalid date range")
                 return self.reply(200, render_portfolio(selected, period=period, csrf=csrf))
+            customer_page = parse_qs(parsed.query).get("customers")
+            if customer_page and selected in {'routecast', 'emergent-vpn'}:
+                page = customer_page[0]
+                if not page.isascii() or not page.isdecimal() or len(page) > 6 or int(page) < 1:
+                    return self.reply(400, b"Invalid customer page")
+                endpoint = None
+                customer_key = key
+                if selected == "emergent-vpn":
+                    endpoint = os.getenv("EMERGENT_CUSTOMERS_URL", "").strip()
+                    customer_key = os.getenv("EMERGENT_CUSTOMERS_KEY", "").strip()
+                    if not endpoint.startswith("https://"):
+                        return self.reply(503, b"Emergent VPN customer endpoint is not configured")
+                if not customer_key:
+                    return self.reply(503, b"Customer data credentials are not configured")
+                try:
+                    params = parse_qs(parsed.query)
+                    sort = params.get("sort", ["created_at"])[0]
+                    direction = params.get("direction", ["desc"])[0]
+                    if sort not in CUSTOMER_COLUMNS or direction not in {"asc", "desc"}:
+                        return self.reply(400, b"Invalid customer sort")
+                    return self.reply(200, render_customers(customer_key, int(page), sort, direction, selected, endpoint))
+                except HTTPError as error:
+                    print(f"Customer request failed: upstream HTTP {error.code}", flush=True)
+                    return self.reply(502, f"Customer service returned HTTP {error.code}.".encode())
+                except (URLError, TimeoutError):
+                    print("Customer request failed: connection error or timeout", flush=True)
+                    return self.reply(502, b"Could not connect to the Customer service.")
+                except Exception as error:
+                    print(f"Customer response could not be displayed: {type(error).__name__}", flush=True)
+                    return self.reply(502, b"The backend responded, but its customer data could not be displayed.")
             if selected != "routecast":
                 period = parse_qs(parsed.query).get("period", ["30"])[0]
                 if period not in PERIODS:
