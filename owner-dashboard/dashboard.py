@@ -129,6 +129,7 @@ CUSTOMER_COLUMNS = {
 VPN_CUSTOMER_COLUMNS = {
     **CUSTOMER_COLUMNS,
     "subscription_start": "Subscription / trial start (ET)",
+    "subscription_expiration": "Expires (ET)",
     "subscription_plan": "Plan",
     "subscription_provider": "Billing platform",
 }
@@ -214,6 +215,8 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
             if vpn:
                 if sort == "subscription_start":
                     return customer_start(user)
+                if sort == "subscription_expiration":
+                    return customer_date(user, "subscription_expiration")
                 if sort == "subscription_status":
                     return vpn_customer_status(user).casefold()
                 if sort == "subscription_plan":
@@ -261,7 +264,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
             vpn_customer_status(user) if vpn else user["subscription_status"].replace("_", " ").capitalize(),
         )
         if vpn:
-            values += (display_customer_date(customer_start(user)), vpn_customer_plan(user), vpn_customer_provider(user))
+            values += (display_customer_date(customer_start(user)), display_customer_date(customer_date(user, "subscription_expiration")), vpn_customer_plan(user), vpn_customer_provider(user))
         cells = "".join(f"<td>{html.escape(value)}</td>" for value in values)
         rows.append(f"<tr>{cells}</tr>")
     if not rows:
