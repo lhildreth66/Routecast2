@@ -63,6 +63,12 @@ def directory_user(user):
         subscription_provider=text_field("subscription_provider") or None,
         subscription_expiration=date_field("subscription_expiration") or None,
         is_premium=status in ("active", "trialing"),
+        subscription_started_at=date_field("subscription_started_at") or None,
+        trial_start=date_field("trial_start") or None,
+        trial_end=date_field("trial_end") or None,
+        subscription_environment=text_field("subscription_environment") or None,
+        subscription_auto_renew=user.get("subscription_auto_renew") if isinstance(user.get("subscription_auto_renew"), bool) else None,
+        subscription_billing_issue=user.get("subscription_billing_issue") if isinstance(user.get("subscription_billing_issue"), bool) else None,
     )
 
 
@@ -96,7 +102,8 @@ async def list_users(
     projection = dict.fromkeys((
         "user_id", "email", "name", "email_verified", "created_at",
         "subscription_status", "subscription_plan", "subscription_provider",
-        "subscription_expiration",
+        "subscription_expiration", "subscription_started_at", "trial_start", "trial_end",
+        "subscription_environment", "subscription_auto_renew", "subscription_billing_issue",
     ), 1)
     cursor = db.users.find(query, projection).sort([("created_at", -1), ("_id", -1)]).skip(skip).limit(per_page)
     users = await cursor.to_list(length=per_page)
@@ -240,6 +247,14 @@ async def get_admin_stats(
     google_subs = await db.users.count_documents({"subscription_provider": "google", "subscription_status": "active"})
     admin_subs = await db.users.count_documents({"subscription_provider": "admin", "subscription_status": "active"})
 
+    trials_by_provider = {
+        name: await db.users.count_documents({"subscription_provider": name, "subscription_status": "trialing"})
+        for name in ("apple", "google", "stripe", "admin")
+    }
+    canceling_subs = await db.users.count_documents({"subscription_status": "canceling"})
+    past_due_subs = await db.users.count_documents({"subscription_status": "past_due"})
+    sandbox_subs = await db.users.count_documents({"subscription_environment": "sandbox"})
+
     # By plan
     monthly_subs = await db.users.count_documents({"subscription_plan": "monthly", "subscription_status": {"$in": ["active", "trialing"]}})
     yearly_subs = await db.users.count_documents({"subscription_plan": "yearly", "subscription_status": {"$in": ["active", "trialing"]}})
@@ -255,6 +270,10 @@ async def get_admin_stats(
             "google": google_subs,
             "admin": admin_subs
         },
+        "trials_by_provider": trials_by_provider,
+        "canceling_users": canceling_subs,
+        "past_due_users": past_due_subs,
+        "sandbox_subscriptions": sandbox_subs,
         "subscriptions_by_plan": {
             "monthly": monthly_subs,
             "yearly": yearly_subs

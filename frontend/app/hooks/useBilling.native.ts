@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 import * as IAP from 'expo-iap';
+import {
+  RevenueCatProduct,
+  isRevenueCatIosEnabled,
+  isUserCancelled,
+  loadRevenueCatProducts,
+  purchaseRevenueCatPackage,
+  restoreRevenueCatPurchases,
+} from '../utils/revenuecat';
 
 type BillingProduct = IAP.ProductSubscription;
 
@@ -43,7 +51,11 @@ const IOS_SKUS        = [IOS_SKU_MONTHLY, IOS_SKU_ANNUAL];
 /** @deprecated Use ANDROID_SUBSCRIPTION_SKU. Kept for external callers. */
 const SUBSCRIPTION_SKU = ANDROID_SUBSCRIPTION_SKU;
 
-export function useBilling(): BillingApi {
+export function useBilling(appUserId?: string | null): BillingApi {
+  // iOS purchases go through RevenueCat when the public SDK key is configured.
+  // Android always stays on expo-iap / Google Play.
+  const useRevenueCat = isRevenueCatIosEnabled();
+  const [rcProducts, setRcProducts] = useState<RevenueCatProduct[]>([]);
   const [products, setProducts] = useState<BillingProduct[]>([]);
   const [isLoading, setLoading] = useState(false);
   const [isPurchasing, setPurchasing] = useState(false);
@@ -73,6 +85,10 @@ export function useBilling(): BillingApi {
   }, [purchases]);
 
   useEffect(() => {
+    if (useRevenueCat) {
+      if (appUserId) connectRevenueCat();
+      return undefined;
+    }
     let mounted = true;
 
     const purchaseSub = IAP.purchaseUpdatedListener(async (purchase) => {
@@ -99,9 +115,58 @@ export function useBilling(): BillingApi {
       IAP.endConnection?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [useRevenueCat, appUserId]);
+
+  const connectRevenueCat = async () => {
+    if (!appUserId) {
+      setError('Sign in is required before starting a trial/subscription.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      setRcProducts(await loadRevenueCatProducts(appUserId));
+    } catch (e: any) {
+      setError(e?.message ?? 'Billing unavailable');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const purchaseRevenueCat = async (sku?: string): Promise<PurchaseVerificationPayload | null> => {
+    const target = rcProducts.find((p) => p.id === sku);
+    if (!appUserId || !target) {
+      setError('App Store product unavailable');
+      return null;
+    }
+    setPurchasing(true);
+    setError(null);
+    try {
+      await purchaseRevenueCatPackage(appUserId, target.rcPackage);
+      return { purchaseToken: sku ?? '', productId: target.id, packageName: 'com.routecast.app', platform: 'ios' };
+    } catch (e: any) {
+      if (!isUserCancelled(e)) setError(e?.message ?? 'Purchase failed');
+      return null;
+    } finally {
+      setPurchasing(false);
+    }
+  };
+
+  const restoreRevenueCat = async () => {
+    if (!appUserId) return;
+    setRestoring(true);
+    setError(null);
+    try {
+      await restoreRevenueCatPurchases(appUserId);
+    } catch (e: any) {
+      setError(e?.message ?? 'Restore failed');
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   const connect = async () => {
+    if (useRevenueCat) return connectRevenueCat();
     console.log('IAP initConnection starting...');
     setLoading(true);
     setError(null);
@@ -157,6 +222,7 @@ export function useBilling(): BillingApi {
   };
 
   const purchase = async (skuOrToken?: string): Promise<PurchaseVerificationPayload | null> => {
+    if (useRevenueCat) return purchaseRevenueCat(skuOrToken);
     if (Platform.OS === 'ios') {
       return purchaseIos(skuOrToken);
     }
@@ -282,6 +348,7 @@ export function useBilling(): BillingApi {
   };
 
   const restore = async () => {
+    if (useRevenueCat) return restoreRevenueCat();
     setRestoring(true);
     setError(null);
     try {
@@ -296,7 +363,7 @@ export function useBilling(): BillingApi {
   };
 
   return {
-    products,
+    products: useRevenueCat ? (rcProducts as unknown as BillingProduct[]) : products,
     isLoading,
     isPurchasing,
     isRestoring,

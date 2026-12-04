@@ -313,6 +313,66 @@ def send_subscription_confirmation_email(email: str, plan: str, name: Optional[s
     return _send_email(email, f"Your RouteCast {plan_display} subscription is active!", html_content)
 
 
+def _simple_email(title: str, body_html: str) -> str:
+    return f"""<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.6;color:#333">
+    <div style="max-width:600px;margin:0 auto;padding:20px"><h2>{title}</h2>{body_html}
+    <p style="color:#6b7280;font-size:14px">Manage your subscription in iOS Settings &gt; Apple ID &gt; Subscriptions.
+    Questions? Contact {CONTACT_TO_EMAIL}.</p></div></body></html>"""
+
+
+def send_subscription_canceled_email(email: str, expires_at=None, name: Optional[str] = None) -> bool:
+    """Auto-renewal was turned off; access continues until the period ends."""
+    greeting = f"Hi {name}," if name else "Hi there,"
+    until = f" You keep full access until <strong>{expires_at.strftime('%B %d, %Y')}</strong>." if expires_at else ""
+    body = f"<p>{greeting}</p><p>Your RouteCast subscription is set to end and will not renew.{until}</p><p>You can resubscribe any time from the app.</p>"
+    return _send_email(email, "Your RouteCast subscription will not renew", _simple_email("Subscription ending", body))
+
+
+def send_billing_issue_email(email: str, name: Optional[str] = None) -> bool:
+    greeting = f"Hi {name}," if name else "Hi there,"
+    body = f"<p>{greeting}</p><p>Apple could not process your latest RouteCast payment. Please update your payment method in your Apple ID settings so your premium access is not interrupted.</p>"
+    return _send_email(email, "Action needed: RouteCast payment issue", _simple_email("Payment issue", body))
+
+
+def send_subscription_expired_email(email: str, name: Optional[str] = None) -> bool:
+    greeting = f"Hi {name}," if name else "Hi there,"
+    body = f"<p>{greeting}</p><p>Your RouteCast premium subscription has ended. Open the app any time to resubscribe and restore premium features.</p>"
+    return _send_email(email, "Your RouteCast subscription has ended", _simple_email("Subscription ended", body))
+
+
+OWNER_ALERT_EMAIL = os.environ.get('OWNER_ALERT_EMAIL', '')
+_OWNER_EVENT_LABELS = {
+    "trial_started": "Trial started",
+    "trial_converted": "Trial converted to paid",
+    "subscribed": "New paid subscription",
+    "canceled": "Auto-renew turned off",
+    "billing_issue": "Billing issue",
+    "expired": "Subscription expired",
+}
+
+
+def send_owner_subscription_alert(event: str, user: dict, snapshot: dict) -> bool:
+    """Notify the owner of an iOS subscription event. No-op when OWNER_ALERT_EMAIL is unset."""
+    import html as _html
+
+    to = os.environ.get('OWNER_ALERT_EMAIL', OWNER_ALERT_EMAIL)
+    if not to:
+        return False
+    sandbox = snapshot.get("environment") == "sandbox"
+    label = _OWNER_EVENT_LABELS.get(event, event)
+    expiration = snapshot.get("expiration")
+    rows = [
+        ("Customer", user.get("email", "")),
+        ("Plan", snapshot.get("plan", "")),
+        ("Status", snapshot.get("status", "")),
+        ("Environment", "Sandbox (test)" if sandbox else "Production"),
+        ("Period ends", expiration.strftime("%Y-%m-%d %H:%M UTC") if expiration else "n/a"),
+    ]
+    table = "".join(f"<tr><td><b>{_html.escape(k)}</b></td><td>{_html.escape(str(v))}</td></tr>" for k, v in rows)
+    prefix = "[Sandbox] " if sandbox else ""
+    return _send_email(to, f"{prefix}RouteCast iOS: {label}", _simple_email(f"iOS subscription: {label}", f"<table>{table}</table>"))
+
+
 def send_signup_reminder_email(
     email: str,
     name: Optional[str],
