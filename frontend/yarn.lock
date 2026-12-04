@@ -1897,6 +1897,23 @@
   dependencies:
     nanoid "^3.3.11"
 
+"@revenuecat/purchases-js-hybrid-mappings@17.11.0":
+  version "17.11.0"
+  resolved "https://registry.npmjs.org/@revenuecat/purchases-js-hybrid-mappings/-/purchases-js-hybrid-mappings-17.11.0.tgz"
+  integrity sha512-unUvBnaahsCs3XQMd2Bm85h9NRHEPH4D8JkImv2oLS/k358Go9keH5u5wYB3z7+M0k5ZG44kr/1BEijLGlgZBg==
+  dependencies:
+    "@revenuecat/purchases-js" "1.16.1"
+
+"@revenuecat/purchases-js@1.16.1":
+  version "1.16.1"
+  resolved "https://registry.npmjs.org/@revenuecat/purchases-js/-/purchases-js-1.16.1.tgz"
+  integrity sha512-bdwGdVzPkQ593Ogm3V0s4kjiL1Pko1SjhCqqnxl+KCw0acpZCC9IlhU3L8HJr2EY4ZKgg5yHAyiv/b5ImZaHrA==
+
+"@revenuecat/purchases-typescript-internal@17.11.0":
+  version "17.11.0"
+  resolved "https://registry.npmjs.org/@revenuecat/purchases-typescript-internal/-/purchases-typescript-internal-17.11.0.tgz"
+  integrity sha512-qqJ8oLH09pp5ESLdKnkcIuHmNGTTFKTTzucF4MDApZ8kampzUexf/N2gRGpvFoXucstsdpehhGBiL2wApwqSdw==
+
 "@rtsao/scc@^1.1.0":
   version "1.1.0"
   resolved "https://registry.npmjs.org/@rtsao/scc/-/scc-1.1.0.tgz"
@@ -6851,6 +6868,14 @@ react-native-maps@1.20.1:
   integrity sha512-NZI3B5Z6kxAb8gzb2Wxzu/+P2SlFIg1waHGIpQmazDSCRkNoHNY4g96g+xS0QPSaG/9xRBbDNnd2f2/OW6t6LQ==
   dependencies:
     "@types/geojson" "^7946.0.13"
+
+react-native-purchases@9.6.0:
+  version "9.6.0"
+  resolved "https://registry.npmjs.org/react-native-purchases/-/react-native-purchases-9.6.0.tgz"
+  integrity sha512-0Rm1ApAi4gVy2WdZIdbHvjRjidS1+eDbQJt+xB5Q1G7qqOlywuctbhMdYdoGTMnbquAcfWAcOKxUFo9yZqLnHw==
+  dependencies:
+    "@revenuecat/purchases-js-hybrid-mappings" "17.11.0"
+    "@revenuecat/purchases-typescript-internal" "17.11.0"
 
 react-native-reanimated@~3.17.4:
   version "3.17.5"

@@ -400,6 +400,17 @@ async def check_subscription_status(db: AsyncIOMotorDatabase, user_id: str) -> d
             except Exception as _g_err:
                 logger.warning("[GOOGLE LIVE] check failed user=%s: %s", user_id, _g_err)
 
+    # ── RevenueCat re-sync for Apple users (renewals/expiry without a webhook) ─
+    if provider == "apple":
+        from services import revenuecat_service
+        if await revenuecat_service.refresh_if_stale(db, user):
+            refreshed = await db.users.find_one({"user_id": user_id}) or user
+            user = refreshed
+            status = refreshed.get("subscription_status", status)
+            expiration = refreshed.get("subscription_expiration")
+            if isinstance(expiration, datetime) and expiration.tzinfo is None:
+                expiration = expiration.replace(tzinfo=timezone.utc)
+
     # ── Local expiration check (catches period rollovers without a webhook) ─
     if expiration and isinstance(expiration, datetime):
         if expiration.tzinfo is None:

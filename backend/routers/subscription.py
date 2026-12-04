@@ -11,6 +11,7 @@ import asyncio
 import logging
 import json
 import base64
+import hmac
 
 # STRIPE DISABLED - Google Play submission - do not delete
 # import stripe
@@ -22,10 +23,11 @@ from models.user import (
 )
 from services.subscription_service import (
     check_subscription_status, start_trial, activate_subscription,
-    verify_apple_receipt, verify_google_receipt, handle_stripe_subscription_event,
+    verify_google_receipt, handle_stripe_subscription_event,
     SUBSCRIPTION_PRICES
 )
 from services.auth_service import update_user
+from services import revenuecat_service
 from services.email_service import send_subscription_confirmation_email
 from routers.auth import get_current_user, get_db
 
@@ -242,39 +244,17 @@ async def verify_apple_purchase(
     request: Request,
     current_user: dict = Depends(get_current_user)
 ):
-    """Verify Apple In-App Purchase receipt"""
-    db = get_db(request)
-    user_id = current_user.get("sub")
+    """Verify an Apple purchase.
 
-    result = await verify_apple_receipt(data.receipt_data, data.product_id)
-
-    if result["valid"]:
-        # Prefer the plan resolved by verify_apple_receipt (extracted from JWS).
-        # Fall back to product_id inspection: routecast_annual → yearly.
-        plan = result.get("plan") or (
-            "yearly" if any(t in data.product_id.lower() for t in ("annual", "year", "yearly")) else "monthly"
-        )
-        # Pass through JWS-derived subscription_status ("trialing" vs "active")
-        # and expiration so the DB accurately reflects the trial window.
-        jws_status = result.get("subscription_status")   # "trialing" | "active"
-        jws_expiration = result.get("expiration")         # datetime | None
-
-        await activate_subscription(
-            db=db,
-            user_id=user_id,
-            plan=plan,
-            provider="apple",
-            apple_transaction_id=result.get("transaction_id"),
-            subscription_status_override=jws_status if jws_status in ("trialing", "active") else None,
-            expiration_override=jws_expiration,
-        )
-
-    return ReceiptVerifyResponse(
-        valid=result["valid"],
-        subscription_status=SubscriptionStatus(result["subscription_status"]) if result["subscription_status"] in [s.value for s in SubscriptionStatus] else SubscriptionStatus.INACTIVE,
-        expiration=result.get("expiration"),
-        message=result["message"]
-    )
+    With RevenueCat configured, the client-supplied receipt is ignored and
+    entitlement is read server-side from RevenueCat. The legacy path decoded
+    the StoreKit JWS without verifying its signature, so it must never grant
+    entitlement: without RevenueCat this endpoint refuses instead.
+    """
+    if revenuecat_service.is_configured():
+        return await revenuecat_sync(request, current_user)
+    logger.error("[APPLE] /verify/apple called but RevenueCat is not configured; refusing unverified receipt")
+    raise HTTPException(status_code=503, detail="App Store verification is not configured")
 
 
 @router.post("/verify/google", response_model=ReceiptVerifyResponse)
@@ -430,6 +410,73 @@ async def verify_google_purchase(
         expiration=result.get("expiration"),
         message=result["message"]
     )
+
+
+@router.post("/revenuecat/sync", response_model=ReceiptVerifyResponse)
+async def revenuecat_sync(request: Request, current_user: dict = Depends(get_current_user)):
+    """Confirm an iOS RevenueCat purchase/restore. The app only supplies its identity;
+    entitlement is read from RevenueCat with the server-side secret key."""
+    db = get_db(request)
+    user_id = current_user.get("sub")
+    if not revenuecat_service.is_configured():
+        raise HTTPException(status_code=503, detail="Subscription verification is not configured")
+    try:
+        result = await revenuecat_service.sync_user(db, user_id, source="app_sync")
+    except revenuecat_service.RevenueCatUnavailable as exc:
+        logger.warning("[REVENUECAT] sync unavailable user=%s: %s", user_id, exc)
+        raise HTTPException(status_code=502, detail="App Store verification is temporarily unavailable")
+    if not result["found"]:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    snapshot = result["snapshot"]
+    if not snapshot:
+        return ReceiptVerifyResponse(valid=False, subscription_status=SubscriptionStatus.INACTIVE,
+                                     expiration=None, message=result["message"])
+    if not result["applied"]:
+        # Another provider already grants access; report it without changing anything.
+        user = await db.users.find_one({"user_id": user_id}) or {}
+        valid = bool(user.get("is_premium"))
+        status = user.get("subscription_status", "inactive")
+        return ReceiptVerifyResponse(
+            valid=valid,
+            subscription_status=SubscriptionStatus(status) if status in [s.value for s in SubscriptionStatus] else SubscriptionStatus.INACTIVE,
+            expiration=user.get("subscription_expiration"), message=result["message"])
+    return ReceiptVerifyResponse(
+        valid=snapshot["is_premium"],
+        subscription_status=SubscriptionStatus(snapshot["status"]),
+        expiration=snapshot["expiration"],
+        message="App Store subscription verified" if snapshot["is_premium"] else "App Store subscription is not active",
+    )
+
+
+@router.post("/revenuecat/webhook")
+async def revenuecat_webhook(request: Request):
+    """RevenueCat webhook. Authenticated with a shared secret in the Authorization header.
+    The payload only identifies the customer; state is re-read from the RevenueCat API."""
+    secret = os.environ.get("REVENUECAT_WEBHOOK_AUTH", "")
+    supplied = request.headers.get("authorization", "")
+    if not secret or not hmac.compare_digest(supplied.encode(), secret.encode()):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        event = (await request.json()).get("event") or {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+
+    db = get_db(request)
+    candidates = [event.get("app_user_id"), event.get("original_app_user_id"), *(event.get("aliases") or [])]
+    user_id = None
+    for candidate in dict.fromkeys(c for c in candidates if isinstance(c, str) and c):
+        if await db.users.find_one({"user_id": candidate}, {"user_id": 1}):
+            user_id = candidate
+            break
+    if not user_id:
+        return {"received": True, "matched": False}
+    try:
+        await revenuecat_service.sync_user(db, user_id, source=f"webhook:{event.get('type', 'unknown')}")
+    except revenuecat_service.RevenueCatUnavailable:
+        # Non-2xx makes RevenueCat retry later.
+        raise HTTPException(status_code=502, detail="Sync unavailable")
+    return {"received": True, "matched": True}
 
 
 @router.post("/google/webhook")

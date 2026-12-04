@@ -331,3 +331,34 @@ See `docs/billing-testing.md` for common issues and solutions.
 - [Google Play Billing Overview](https://developer.android.com/google/play/billing/billing_overview)
 - [Expo EAS Build](https://docs.expo.dev/build/introduction/)
 - [Google Play Console](https://play.google.com/console)
+
+---
+
+## iOS: RevenueCat (backend-verified)
+
+iOS purchases use `react-native-purchases`; Android keeps expo-iap / Google Play unchanged.
+The app only starts the purchase and then calls `POST /api/subscription/revenuecat/sync`.
+The backend reads the customer (`app_user_id` = RouteCast `user_id`) from the RevenueCat
+REST API v2 with the server-side secret key and decides entitlement itself. Neither the
+client nor webhook bodies are trusted. A RevenueCat outage or a missing customer never
+revokes access, and users whose active entitlement comes from Google Play, Stripe or an
+admin grant are never overwritten by Apple data.
+
+RevenueCat: project `c6f046ee`, entitlement `premium`, offering `default`,
+products `routecast_monthly` / `routecast_annual`.
+
+### Environment variables
+
+| Variable | Where | Notes |
+| --- | --- | --- |
+| `REVENUECAT_API_KEY` | Render `routecast-backend` | V2 read-only **secret** key (`sk_…`). Never put in Expo. |
+| `REVENUECAT_PROJECT_ID` | Render `routecast-backend` | Project ID as shown in RevenueCat (`proj…`). |
+| `REVENUECAT_ENTITLEMENT_ID` | Render `routecast-backend` | `premium` (default). |
+| `REVENUECAT_WEBHOOK_AUTH` | Render `routecast-backend` | Shared secret; set the same value as the Authorization header of the RevenueCat webhook to `/api/subscription/revenuecat/webhook`. Webhook rejects everything if unset. |
+| `REVENUECAT_CHECK_TTL_SECONDS` | Render `routecast-backend` | Optional re-check throttle, default 300. |
+| `SENDGRID_API_KEY`, `SEND_FROM_EMAIL` | Render `routecast-backend` | Customer lifecycle emails (already used by the cron jobs). |
+| `OWNER_ALERT_EMAIL` | Render `routecast-backend` | Optional owner alerts for trial/cancel/billing issue/expiry. |
+| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` | Expo / EAS (iOS build) | **Public** Apple SDK key (`appl_…`). Without it iOS falls back to the legacy StoreKit path. |
+| `EXPO_PUBLIC_BACKEND_URL` | Expo / EAS | Existing. |
+
+Adding `react-native-purchases` changes native code, so a new iOS build is required.

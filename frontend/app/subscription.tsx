@@ -15,6 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as IAP from 'expo-iap';
 import { useAuth } from '../contexts/AuthContext';
 import { useBilling } from './hooks/useBilling';
+import { isRevenueCatIosEnabled, syncRevenueCatWithBackend } from './utils/revenuecat';
 import { buildUrl } from './apiConfig';
 import { runPostPurchaseFlow } from './utils/postPurchaseFlow';
 import { savePendingPurchase } from './utils/pendingPurchase';
@@ -91,7 +92,7 @@ const selectOfferForBasePlan = (product: any, basePlanId: string): OfferInfo | n
 export default function SubscriptionScreen() {
   const { user, refreshUser, isAuthenticated, accessToken } = useAuth();
   useLocalSearchParams<{ canceled?: string }>();
-  const billing = useBilling();
+  const billing = useBilling(user?.user_id);
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [purchasePending, setPurchasePending] = useState(false);
@@ -210,6 +211,10 @@ export default function SubscriptionScreen() {
     if (!accessToken) {
       throw new Error('Sign in is required before starting a trial/subscription.');
     }
+    if (isRevenueCatIosEnabled()) {
+      await syncRevenueCatWithBackend(accessToken);
+      return;
+    }
     const response = await fetch(buildUrl('subscription/verify/apple'), {
       method: 'POST',
       headers: {
@@ -233,6 +238,10 @@ export default function SubscriptionScreen() {
   const verifyAllActiveApplePurchases = async () => {
     if (!accessToken) {
       throw new Error('Sign in is required to restore purchases.');
+    }
+    if (isRevenueCatIosEnabled()) {
+      await syncRevenueCatWithBackend(accessToken);
+      return;
     }
     const active = await IAP.getAvailablePurchases();
     const iosSkus = ['routecast_monthly', 'routecast_annual'];
@@ -314,7 +323,14 @@ export default function SubscriptionScreen() {
 
   // ── iOS purchase handler ─────────────────────────────────────────────────
   const handleIosPurchase = async (sku: string) => {
+    if (isRevenueCatIosEnabled() && !accessToken) {
+      // RevenueCat identifies the customer by account id, so sign in first.
+      router.replace('/login');
+      return;
+    }
     const receipt = await billing.purchase(sku);
+    // RevenueCat: a null receipt means cancelled or failed (billing.error is set); never fall back to restore.
+    if (isRevenueCatIosEnabled() && !receipt) return;
     if (!accessToken) {
       await savePendingPurchase(receipt);
       router.replace('/login');

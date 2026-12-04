@@ -188,6 +188,12 @@ class AdminUserResponse(BaseModel):
     subscription_provider: Optional[str] = None
     subscription_expiration: Optional[str] = None
     is_premium: bool = False
+    subscription_started_at: Optional[str] = None
+    trial_start: Optional[str] = None
+    trial_end: Optional[str] = None
+    subscription_environment: Optional[str] = None
+    subscription_auto_renew: Optional[bool] = None
+    subscription_billing_issue: Optional[bool] = None
 
 class AdminUserListResponse(BaseModel):
     users: List[AdminUserResponse]
