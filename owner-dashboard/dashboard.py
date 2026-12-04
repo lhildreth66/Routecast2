@@ -290,13 +290,22 @@ th a{{color:inherit;text-underline-offset:.2em}}
 nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
 .cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.75rem;margin:1rem 0}}
 .card{{background:white;border-radius:.75rem;padding:1rem}}.card small{{display:block;color:#4a607c}}.card strong{{font-size:1.8rem}}
-</style></head><body><main>
+/* VPN directory only: use the available desktop width and keep timestamps intact. */
+body.vpn-directory main{{box-sizing:border-box;max-width:110rem;width:100%;padding:clamp(.75rem,2vw,1.75rem)}}
+.vpn-directory table{{font-size:.875rem;min-width:80rem}}
+.vpn-directory th,.vpn-directory td{{padding:.65rem .45rem;vertical-align:middle}}
+.vpn-directory td:nth-child(3),.vpn-directory td:nth-child(6),.vpn-directory td:nth-child(7),.vpn-directory td:nth-child(8),.vpn-directory td:nth-child(9){{white-space:nowrap}}
+.vpn-directory td:nth-child(1){{min-width:6.5rem;overflow-wrap:anywhere}}
+.vpn-directory td:nth-child(2){{min-width:10rem;max-width:15rem;overflow-wrap:anywhere}}
+.vpn-directory td:nth-child(5){{min-width:7rem}}
+.vpn-directory .table:focus-visible{{outline:2px solid #1668dc;outline-offset:2px}}
+</style></head><body class="{'vpn-directory' if vpn else 'customer-directory'}"><main>
 <a href="{app_path}">Back to {title} dashboard</a>
 <h1>{title} customers</h1>
 {recent_summary}
 <p>{data["total"]:,} registered accounts, including accounts without subscriptions. Click a column header to sort.</p>
 {date_controls}
-<div class="table"><table aria-label="Registered {title} customers"><thead><tr>
+<div class="table" tabindex="0" role="region" aria-label="Customer table (scroll horizontally on smaller screens)"><table aria-label="Registered {title} customers"><thead><tr>
 {"".join(headings)}
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 <nav aria-label="Customer pages">{previous}<span>Page {page}</span>{next_page}</nav>
