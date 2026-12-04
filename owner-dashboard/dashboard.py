@@ -10,7 +10,6 @@ import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from email import policy
 from email.parser import BytesParser
 from publishing_view import render_youtube, render_kdp, parse_report, save_kdp, MAX_UPLOAD, PERIODS as CREATOR_PERIODS
@@ -23,6 +22,8 @@ from revenuecat_view import render_revenuecat
 from play_earnings import render_play
 from endoscopy_view import render_endoscopy
 from pwa import ASSETS, HEAD
+import vpn_customers
+import vpn_notifications
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -129,7 +130,7 @@ CUSTOMER_COLUMNS = {
 VPN_CUSTOMER_COLUMNS = {
     **CUSTOMER_COLUMNS,
     "subscription_start": "Subscription / trial start (ET)",
-    "subscription_expiration": "Expires (ET)",
+    "subscription_expiration": "Expiration (ET)",
     "subscription_plan": "Plan",
     "subscription_provider": "Billing platform",
 }
@@ -147,40 +148,29 @@ def customer_date(user, field="created_at"):
     return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
 
 
-def vpn_customer_status(user):
-    status = user.get("subscription_status") or "unknown"
-    provider = user.get("subscription_provider")
-    if status == "active" and provider == "manual" and user.get("is_premium") is True:
-        return "Complimentary"
-    if status == "active" and user.get("subscription_environment") == "sandbox":
-        return "Active (test)"
-    if status == "active" and provider in ("google", "apple", "stripe"):
-        return "Active (store)"
-    if status in ("unknown", "inactive") and user.get("is_premium") is False and not provider:
-        return "No subscription"
-    return status.replace("_", " ").capitalize()
-
-
-def vpn_customer_plan(user):
-    if user.get("subscription_provider") == "manual" and user.get("is_premium") is True:
-        return "Complimentary"
-    plan = user.get("subscription_plan")
-    return {"monthly": "Monthly", "yearly": "Annual", "annual": "Annual", "free": "Free"}.get(plan, plan or "—")
-
-
-def vpn_customer_provider(user):
-    provider = user.get("subscription_provider")
-    return {"google": "Google / Android", "apple": "Apple", "manual": "Complimentary", "stripe": "Stripe", "revenuecat": "Store unknown"}.get(provider, provider or "Unknown")
-
-
-def customer_start(user):
-    return customer_date(user, "subscription_start") or customer_date(user, "trial_start")
-
-
-def display_customer_date(date):
-    if date is None:
-        return "—"
-    return date.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %I:%M %p %Z")
+def render_vpn_summary(accounts, total):
+    """Summary cards for genuine customers; known test and reviewer accounts are counted apart."""
+    figures = vpn_customers.summarize(accounts)
+    genuine, test = figures["genuine"], figures["test"]
+    cards = (
+        ("Total registered customers", genuine["total"]),
+        ("New registrations today (ET)", genuine["today"]),
+        ("New registrations, last 7 days", genuine["last_7_days"]),
+        ("Active paying subscribers", genuine[vpn_customers.PAID]),
+        ("Active free trials", genuine[vpn_customers.TRIALING]),
+        ("Registered without a subscription", genuine[vpn_customers.NO_SUBSCRIPTION]),
+        ("Expired subscriptions", genuine[vpn_customers.EXPIRED]),
+        ("Complimentary accounts", genuine[vpn_customers.COMPLIMENTARY]),
+        ("Accounts requiring verification", genuine[vpn_customers.NEEDS_VERIFICATION]),
+    )
+    tiles = "".join(f'<section class="card"><small>{html.escape(label)}</small><strong>{value:,}</strong></section>' for label, value in cards)
+    loaded = len(accounts)
+    note = "" if loaded >= total else f" Only {loaded:,} of {total:,} accounts could be loaded; figures are incomplete."
+    return (f'<div class="cards" role="group" aria-label="Customer summary">{tiles}</div>'
+            f'<p>Genuine customer statistics exclude <strong>{test["total"]:,}</strong> known test and reviewer accounts '
+            '(sandbox subscriptions, reserved test domains and addresses in VPN_TEST_ACCOUNT_EMAILS), which stay listed in the table. '
+            'Paid means an active Google Play or Apple subscription recorded as production; accounts that cannot be verified are '
+            f'shown as Needs Verification. Active access is not independently confirmed payment.{note}</p>')
 
 
 def render_customers(key, page, sort="created_at", direction="desc", product="routecast", endpoint=None):
@@ -214,15 +204,17 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
                 return user.get(sort)
             if vpn:
                 if sort == "subscription_start":
-                    return customer_start(user)
+                    return vpn_customers.start_date(user)
                 if sort == "subscription_expiration":
-                    return customer_date(user, "subscription_expiration")
+                    return vpn_customers.expiration_date(user)
                 if sort == "subscription_status":
-                    return vpn_customer_status(user).casefold()
+                    return vpn_customers.classify(user).casefold()
                 if sort == "subscription_plan":
-                    return vpn_customer_plan(user).casefold()
+                    value = vpn_customers.plan_label(user)
+                    return None if value == "—" else value.casefold()
                 if sort == "subscription_provider":
-                    return vpn_customer_provider(user).casefold()
+                    value = vpn_customers.provider_label(user)
+                    return None if value == "Not recorded" else value.casefold()
             value = user.get(sort)
             return value.casefold() if value and value != "—" else None
 
@@ -238,11 +230,12 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
         page_accounts = ordered[(page - 1) * per_page:page * per_page]
 
     recent_summary = ""
-    if page == 1:
+    if vpn:
+        recent_summary = render_vpn_summary(accounts, data["total"])
+    elif page == 1:
         threshold = datetime.now(timezone.utc) - timedelta(hours=72)
-        dates = [customer_date(user) for user in accounts]
         now = datetime.now(timezone.utc)
-        recent = sum(date is not None and threshold <= date <= now for date in dates)
+        recent = sum(date is not None and threshold <= date <= now for date in (customer_date(user) for user in accounts))
         complete = data["total"] <= len(accounts)
         bound = "" if complete else "At least "
         recent_summary = f"<p><strong>{bound}{recent:,}</strong> registrations dated in the last 72 hours"
@@ -253,7 +246,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
     rows = []
     for user in page_accounts:
         registered = customer_date(user)
-        registered_text = display_customer_date(registered) if vpn else user["created_at"][:10]
+        registered_text = vpn_customers.format_eastern(registered, "—") if vpn else user["created_at"][:10]
         if vpn and registered and registered > datetime.now(timezone.utc):
             registered_text += " (future date — check)"
         values = (
@@ -261,10 +254,11 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
             user["email"],
             registered_text,
             {True: "Verified", False: "Unverified"}.get(user.get("email_verified"), "Unknown"),
-            vpn_customer_status(user) if vpn else user["subscription_status"].replace("_", " ").capitalize(),
+            vpn_customers.classify(user) if vpn else user["subscription_status"].replace("_", " ").capitalize(),
         )
         if vpn:
-            values += (display_customer_date(customer_start(user)), display_customer_date(customer_date(user, "subscription_expiration")), vpn_customer_plan(user), vpn_customer_provider(user))
+            values += (vpn_customers.format_eastern(vpn_customers.start_date(user)), vpn_customers.format_eastern(vpn_customers.expiration_date(user)),
+                       vpn_customers.plan_label(user), vpn_customers.provider_label(user))
         cells = "".join(f"<td>{html.escape(value)}</td>" for value in values)
         rows.append(f"<tr>{cells}</tr>")
     if not rows:
@@ -284,7 +278,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
 
     previous = f'<a href="{page_link(page - 1)}">Previous page</a>' if page > 1 else ""
     next_page = f'<a href="{page_link(page + 1)}">Next page</a>' if page * per_page < data["total"] else ""
-    date_controls = (f'<nav aria-label="Registration sort"><a href="{page_link(1, "created_at", "desc")}">Newest first</a><a href="{page_link(1, "created_at", "asc")}">Oldest first</a></nav><p>Dates shown in Eastern Time. Subscription start uses recorded subscription or trial start only. Billing platform is not the current device; active store access is not proof of payment. Unknown values are not inferred.</p>' if vpn else "")
+    date_controls = (f'<nav aria-label="Registration sort"><a href="{page_link(1, "created_at", "desc")}">Newest first</a><a href="{page_link(1, "created_at", "asc")}">Oldest first</a></nav><p>Dates are shown in Eastern Time. Subscription start uses the recorded subscription or trial start only; "Not recorded" means the account has no such date. Billing platform is the recorded store, not the current device. Unknown values are not inferred.</p>' if vpn else "")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} customers</title><style>
@@ -294,6 +288,8 @@ main{{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}}
 table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{padding:.85rem;border-bottom:1px solid #dce6f3}}
 th a{{color:inherit;text-underline-offset:.2em}}
 nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.75rem;margin:1rem 0}}
+.card{{background:white;border-radius:.75rem;padding:1rem}}.card small{{display:block;color:#4a607c}}.card strong{{font-size:1.8rem}}
 </style></head><body><main>
 <a href="{app_path}">Back to {title} dashboard</a>
 <h1>{title} customers</h1>
@@ -558,6 +554,7 @@ if __name__ == "__main__":
         print("Owner console started; HTTPS reverse proxy required.", flush=True)
     else:
         print("Port 8765: keep PRIVATE. Login: owner. Temporary password: " + password, flush=True)
+    vpn_notifications.start()
     try:
         server.serve_forever()
     finally:
