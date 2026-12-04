@@ -22,6 +22,7 @@ from revenuecat_view import render_revenuecat
 from play_earnings import render_play
 from endoscopy_view import render_endoscopy
 from pwa import ASSETS, HEAD
+import routecast_customers
 import vpn_customers
 import vpn_notifications
 from tikhooks_view import render_tikhooks
@@ -173,13 +174,23 @@ def render_vpn_summary(accounts, total):
             f'shown as Needs Verification. Active access is not independently confirmed payment.{note}</p>')
 
 
+def render_routecast_summary(accounts, total):
+    figures = routecast_customers.summarize(accounts)
+    tiles = "".join(f'<section class="card"><small>{html.escape(label)}</small><strong>{figures[name]:,}</strong></section>'
+                    for label, name in routecast_customers.SUMMARY_CARDS)
+    note = "" if len(accounts) >= total else f" Only {len(accounts):,} of {total:,} accounts could be loaded; figures are incomplete."
+    return (f'<div class="cards" role="group" aria-label="Customer summary">{tiles}</div>'
+            '<p>Dates are Eastern Time. Apple paid and trial counts exclude sandbox subscriptions, which are counted separately. '
+            f'Entitlement is confirmed server-side with RevenueCat; blank fields are not inferred.{note}</p>')
+
+
 def render_customers(key, page, sort="created_at", direction="desc", product="routecast", endpoint=None):
     title = html.escape(APPS[product][0])
     app_path = "/apps/" + product
     endpoint = endpoint or URL.removesuffix("/stats") + "/users"
     per_page = 25
     vpn = product == "emergent-vpn"
-    columns = VPN_CUSTOMER_COLUMNS if vpn else CUSTOMER_COLUMNS
+    columns = VPN_CUSTOMER_COLUMNS if vpn else routecast_customers.COLUMNS
 
     def fetch(batch, size):
         url = endpoint + f"?page={batch}&per_page={size}"
@@ -187,10 +198,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
         with urlopen(request, timeout=20) as response:
             return json.load(response)
 
-    if not vpn and (sort, direction) == ("created_at", "desc"):
-        data = fetch(page, per_page)
-        accounts = page_accounts = data["users"]
-    else:
+    if True:
         batch_size = 100
         data = fetch(1, batch_size)
         accounts = list(data["users"])
@@ -198,6 +206,8 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
             accounts.extend(fetch(batch, batch_size)["users"])
 
         def sort_value(user):
+            if not vpn:
+                return routecast_customers.sort_value(user, sort)
             if sort == "created_at":
                 return customer_date(user)
             if sort == "email_verified":
@@ -232,19 +242,15 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
     recent_summary = ""
     if vpn:
         recent_summary = render_vpn_summary(accounts, data["total"])
-    elif page == 1:
-        threshold = datetime.now(timezone.utc) - timedelta(hours=72)
-        now = datetime.now(timezone.utc)
-        recent = sum(date is not None and threshold <= date <= now for date in (customer_date(user) for user in accounts))
-        complete = data["total"] <= len(accounts)
-        bound = "" if complete else "At least "
-        recent_summary = f"<p><strong>{bound}{recent:,}</strong> registrations dated in the last 72 hours"
-        if not complete:
-            recent_summary += " among the newest 25 accounts"
-        recent_summary += ".</p>"
+    else:
+        recent_summary = render_routecast_summary(accounts, data["total"])
 
     rows = []
     for user in page_accounts:
+        if not vpn:
+            cells = "".join(f"<td>{html.escape(value)}</td>" for value in routecast_customers.row_values(user))
+            rows.append(f"<tr>{cells}</tr>")
+            continue
         registered = customer_date(user)
         registered_text = vpn_customers.format_eastern(registered, "—") if vpn else user["created_at"][:10]
         if vpn and registered and registered > datetime.now(timezone.utc):
