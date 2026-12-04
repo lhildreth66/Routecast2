@@ -22,6 +22,8 @@ from revenuecat_view import render_revenuecat
 from play_earnings import render_play
 from endoscopy_view import render_endoscopy
 from pwa import ASSETS, HEAD
+import vpn_customers
+import vpn_notifications
 from tikhooks_view import render_tikhooks
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -125,8 +127,18 @@ CUSTOMER_COLUMNS = {
 }
 
 
-def customer_date(user):
-    value = user.get("created_at")
+VPN_CUSTOMER_COLUMNS = {
+    **CUSTOMER_COLUMNS,
+    "subscription_start": "Subscription / trial start (ET)",
+    "subscription_expiration": "Expiration (ET)",
+    "subscription_plan": "Plan",
+    "subscription_provider": "Billing platform",
+}
+VPN_CUSTOMER_COLUMNS["created_at"] = "Registered (ET)"
+
+
+def customer_date(user, field="created_at"):
+    value = user.get(field)
     if not isinstance(value, str):
         return None
     try:
@@ -136,11 +148,38 @@ def customer_date(user):
     return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
 
 
+def render_vpn_summary(accounts, total):
+    """Summary cards for genuine customers; known test and reviewer accounts are counted apart."""
+    figures = vpn_customers.summarize(accounts)
+    genuine, test = figures["genuine"], figures["test"]
+    cards = (
+        ("Total registered customers", genuine["total"]),
+        ("New registrations today (ET)", genuine["today"]),
+        ("New registrations, last 7 days", genuine["last_7_days"]),
+        ("Active paying subscribers", genuine[vpn_customers.PAID]),
+        ("Active free trials", genuine[vpn_customers.TRIALING]),
+        ("Registered without a subscription", genuine[vpn_customers.NO_SUBSCRIPTION]),
+        ("Expired subscriptions", genuine[vpn_customers.EXPIRED]),
+        ("Complimentary accounts", genuine[vpn_customers.COMPLIMENTARY]),
+        ("Accounts requiring verification", genuine[vpn_customers.NEEDS_VERIFICATION]),
+    )
+    tiles = "".join(f'<section class="card"><small>{html.escape(label)}</small><strong>{value:,}</strong></section>' for label, value in cards)
+    loaded = len(accounts)
+    note = "" if loaded >= total else f" Only {loaded:,} of {total:,} accounts could be loaded; figures are incomplete."
+    return (f'<div class="cards" role="group" aria-label="Customer summary">{tiles}</div>'
+            f'<p>Genuine customer statistics exclude <strong>{test["total"]:,}</strong> known test and reviewer accounts '
+            '(sandbox subscriptions, reserved test domains and addresses in VPN_TEST_ACCOUNT_EMAILS), which stay listed in the table. '
+            'Paid means an active Google Play or Apple subscription recorded as production; accounts that cannot be verified are '
+            f'shown as Needs Verification. Active access is not independently confirmed payment.{note}</p>')
+
+
 def render_customers(key, page, sort="created_at", direction="desc", product="routecast", endpoint=None):
     title = html.escape(APPS[product][0])
     app_path = "/apps/" + product
     endpoint = endpoint or URL.removesuffix("/stats") + "/users"
     per_page = 25
+    vpn = product == "emergent-vpn"
+    columns = VPN_CUSTOMER_COLUMNS if vpn else CUSTOMER_COLUMNS
 
     def fetch(batch, size):
         url = endpoint + f"?page={batch}&per_page={size}"
@@ -148,7 +187,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
         with urlopen(request, timeout=20) as response:
             return json.load(response)
 
-    if (sort, direction) == ("created_at", "desc"):
+    if not vpn and (sort, direction) == ("created_at", "desc"):
         data = fetch(page, per_page)
         accounts = page_accounts = data["users"]
     else:
@@ -163,6 +202,19 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
                 return customer_date(user)
             if sort == "email_verified":
                 return user.get(sort)
+            if vpn:
+                if sort == "subscription_start":
+                    return vpn_customers.start_date(user)
+                if sort == "subscription_expiration":
+                    return vpn_customers.expiration_date(user)
+                if sort == "subscription_status":
+                    return vpn_customers.classify(user).casefold()
+                if sort == "subscription_plan":
+                    value = vpn_customers.plan_label(user)
+                    return None if value == "—" else value.casefold()
+                if sort == "subscription_provider":
+                    value = vpn_customers.provider_label(user)
+                    return None if value == "Not recorded" else value.casefold()
             value = user.get(sort)
             return value.casefold() if value and value != "—" else None
 
@@ -178,10 +230,12 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
         page_accounts = ordered[(page - 1) * per_page:page * per_page]
 
     recent_summary = ""
-    if page == 1:
+    if vpn:
+        recent_summary = render_vpn_summary(accounts, data["total"])
+    elif page == 1:
         threshold = datetime.now(timezone.utc) - timedelta(hours=72)
-        dates = [customer_date(user) for user in accounts]
-        recent = sum(date is not None and date >= threshold for date in dates)
+        now = datetime.now(timezone.utc)
+        recent = sum(date is not None and threshold <= date <= now for date in (customer_date(user) for user in accounts))
         complete = data["total"] <= len(accounts)
         bound = "" if complete else "At least "
         recent_summary = f"<p><strong>{bound}{recent:,}</strong> registrations dated in the last 72 hours"
@@ -191,23 +245,30 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
 
     rows = []
     for user in page_accounts:
+        registered = customer_date(user)
+        registered_text = vpn_customers.format_eastern(registered, "—") if vpn else user["created_at"][:10]
+        if vpn and registered and registered > datetime.now(timezone.utc):
+            registered_text += " (future date — check)"
         values = (
             user.get("name") or "—",
             user["email"],
-            user["created_at"][:10],
+            registered_text,
             {True: "Verified", False: "Unverified"}.get(user.get("email_verified"), "Unknown"),
-            user["subscription_status"].replace("_", " ").capitalize(),
+            vpn_customers.classify(user) if vpn else user["subscription_status"].replace("_", " ").capitalize(),
         )
+        if vpn:
+            values += (vpn_customers.format_eastern(vpn_customers.start_date(user)), vpn_customers.format_eastern(vpn_customers.expiration_date(user)),
+                       vpn_customers.plan_label(user), vpn_customers.provider_label(user))
         cells = "".join(f"<td>{html.escape(value)}</td>" for value in values)
         rows.append(f"<tr>{cells}</tr>")
     if not rows:
-        rows.append('<tr><td colspan="5">No accounts on this page.</td></tr>')
+        rows.append(f'<tr><td colspan="{len(columns)}">No accounts on this page.</td></tr>')
 
     def page_link(number, column=sort, order=direction):
         return f"{app_path}?customers={number}&amp;sort={column}&amp;direction={order}"
 
     headings = []
-    for column, label in CUSTOMER_COLUMNS.items():
+    for column, label in columns.items():
         selected = column == sort
         next_direction = "desc" if selected and direction == "asc" else "asc"
         state = ("ascending" if direction == "asc" else "descending") if selected else None
@@ -217,6 +278,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
 
     previous = f'<a href="{page_link(page - 1)}">Previous page</a>' if page > 1 else ""
     next_page = f'<a href="{page_link(page + 1)}">Next page</a>' if page * per_page < data["total"] else ""
+    date_controls = (f'<nav aria-label="Registration sort"><a href="{page_link(1, "created_at", "desc")}">Newest first</a><a href="{page_link(1, "created_at", "asc")}">Oldest first</a></nav><p>Dates are shown in Eastern Time. Subscription start uses the recorded subscription or trial start only; "Not recorded" means the account has no such date. Billing platform is the recorded store, not the current device. Unknown values are not inferred.</p>' if vpn else "")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} customers</title><style>
@@ -226,11 +288,14 @@ main{{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}}
 table{{border-collapse:collapse;width:100%;text-align:left}}th,td{{padding:.85rem;border-bottom:1px solid #dce6f3}}
 th a{{color:inherit;text-underline-offset:.2em}}
 nav{{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.75rem;margin:1rem 0}}
+.card{{background:white;border-radius:.75rem;padding:1rem}}.card small{{display:block;color:#4a607c}}.card strong{{font-size:1.8rem}}
 </style></head><body><main>
 <a href="{app_path}">Back to {title} dashboard</a>
 <h1>{title} customers</h1>
 {recent_summary}
 <p>{data["total"]:,} registered accounts, including accounts without subscriptions. Click a column header to sort.</p>
+{date_controls}
 <div class="table"><table aria-label="Registered {title} customers"><thead><tr>
 {"".join(headings)}
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
@@ -403,7 +468,8 @@ def handler(key, password):
                     params = parse_qs(parsed.query)
                     sort = params.get("sort", ["created_at"])[0]
                     direction = params.get("direction", ["desc"])[0]
-                    if sort not in CUSTOMER_COLUMNS or direction not in {"asc", "desc"}:
+                    valid_columns = VPN_CUSTOMER_COLUMNS if selected == "emergent-vpn" else CUSTOMER_COLUMNS
+                    if sort not in valid_columns or direction not in {"asc", "desc"}:
                         return self.reply(400, b"Invalid customer sort")
                     return self.reply(200, render_customers(customer_key, int(page), sort, direction, selected, endpoint))
                 except HTTPError as error:
@@ -488,6 +554,7 @@ if __name__ == "__main__":
         print("Owner console started; HTTPS reverse proxy required.", flush=True)
     else:
         print("Port 8765: keep PRIVATE. Login: owner. Temporary password: " + password, flush=True)
+    vpn_notifications.start()
     try:
         server.serve_forever()
     finally:
