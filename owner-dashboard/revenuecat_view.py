@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 
 CACHE = {}
 LOCK = Lock()
-ALLOWED_PRODUCTS = {"emergent-vpn": "EMERGENT"}
+ALLOWED_PRODUCTS = {"emergent-vpn": "EMERGENT", "routecast": "ROUTECAST"}
 METRIC_NAMES = {
     "active_trials": "Active trials",
     "active_subscriptions": "Active paid subscriptions",

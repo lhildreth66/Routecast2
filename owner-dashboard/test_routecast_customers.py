@@ -1,5 +1,8 @@
+import json
 import unittest
 from datetime import datetime, timezone
+from io import BytesIO
+from unittest.mock import patch
 
 import routecast_customers as rc
 
@@ -33,6 +36,22 @@ class RouteCastCustomerTests(unittest.TestCase):
         self.assertEqual((s["total"], s["today"], s["last_7_days"]), (6, 1, 2))
         self.assertEqual((s["apple_paid"], s["apple_trial"], s["sandbox"]), (1, 1, 1))
         self.assertEqual((s["google"], s["canceling"], s["expired"], s["needs_verification"]), (1, 1, 1, 1))
+
+
+class RouteCastRevenueCatOverviewTests(unittest.TestCase):
+    def test_routecast_uses_rc_routecast_env_vars(self):
+        import revenuecat_view as view
+        data = {"currency": "USD", "metrics": [{"id": "active_trials", "value": 2, "period": "P0D"}]}
+        view.CACHE.clear()
+        try:
+            with patch.dict("os.environ", {"RC_ROUTECAST_PROJECT_ID": "projc6f046ee", "RC_ROUTECAST_API_KEY": "sk_test_only"}):
+                with patch.object(view, "urlopen", return_value=BytesIO(json.dumps(data).encode())) as fetch:
+                    page = view.render_revenuecat("routecast")
+                    self.assertIn("Active trials", page)
+                    self.assertNotIn("sk_test_only", page)
+                    self.assertIn("/v2/projects/projc6f046ee/metrics/overview", fetch.call_args.args[0].full_url)
+        finally:
+            view.CACHE.clear()
 
 
 if __name__ == "__main__":
