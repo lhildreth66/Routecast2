@@ -28,6 +28,7 @@ import {
 } from './utils/revenuecat';
 import { getSubscriptionView } from './utils/subscriptionDisplay';
 import { featuresForUser } from './utils/premiumFeatures';
+import { InfoRow } from './components/InfoRow';
 import { isGooglePlaySubscriber, openGooglePlayManageSubscriptions } from './utils/googlePlayManage';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
@@ -522,76 +523,51 @@ export default function AccountScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>SUBSCRIPTION</Text>
             <View style={styles.card}>
-              <View style={styles.cardRow}>
-                <View style={styles.cardRowLeft}>
-                  <Ionicons name="card" size={22} color="#a1a1aa" />
-                  <Text style={styles.cardRowLabel}>Plan</Text>
-                </View>
-                <Text style={styles.cardRowValue}>{view.planLabel}</Text>
-              </View>
+              <InfoRow icon="card" label="Plan" value={view.planLabel} testID="plan-row" />
 
               <View style={styles.cardDivider} />
 
-              <View style={styles.cardRow}>
-                <View style={styles.cardRowLeft}>
-                  <Ionicons name="pulse" size={22} color="#a1a1aa" />
-                  <Text style={styles.cardRowLabel}>Status</Text>
-                </View>
-                <View style={styles.statusContainer}>
-                  <View style={[styles.statusDot, { backgroundColor: view.statusColor }]} />
-                  <Text style={[styles.cardRowValue, styles.cardRowValueInline, { color: view.statusColor }]}>
-                    {view.statusLabel}
-                  </Text>
-                </View>
-              </View>
+              <InfoRow
+                icon="pulse"
+                label="Status"
+                testID="status-row"
+                value={
+                  <View style={styles.statusContainer}>
+                    <View style={[styles.statusDot, { backgroundColor: view.statusColor }]} />
+                    <Text style={[styles.cardRowValue, styles.cardRowValueInline, { color: view.statusColor }]}>
+                      {view.statusLabel}
+                    </Text>
+                  </View>
+                }
+              />
 
               <View style={styles.cardDivider} />
-              <View style={styles.cardRow}>
-                <View style={styles.cardRowLeft}>
-                  <Ionicons name="layers-outline" size={22} color="#a1a1aa" />
-                  <Text style={styles.cardRowLabel}>Features</Text>
-                </View>
-                <Text style={styles.cardRowValue}>{view.featuresLabel}</Text>
-              </View>
+              <InfoRow icon="layers-outline" label="Features" value={view.featuresLabel} testID="features-row" />
 
               {view.providerLabel && (
                 <>
                   <View style={styles.cardDivider} />
-                  <View style={styles.cardRow} data-testid="billing-provider-row">
-                    <View style={styles.cardRowLeft}>
-                      <Ionicons name="storefront-outline" size={22} color="#a1a1aa" />
-                      <Text style={styles.cardRowLabel}>Billed Via</Text>
-                    </View>
-                    <Text style={styles.cardRowValue}>{view.providerLabel}</Text>
-                  </View>
+                  <InfoRow icon="storefront-outline" label="Billed Via" value={view.providerLabel} testID="billing-provider-row" />
                 </>
               )}
 
               {view.autoRenew && (
                 <>
                   <View style={styles.cardDivider} />
-                  <View style={styles.cardRow} data-testid="auto-renew-row">
-                    <View style={styles.cardRowLeft}>
-                      <Ionicons name="refresh-circle-outline" size={22} color="#a1a1aa" />
-                      <Text style={styles.cardRowLabel}>Auto-Renew</Text>
-                    </View>
-                    <Text style={[styles.cardRowValue, { color: view.autoRenew.on ? '#22c55e' : '#f97316' }]}>
-                      {view.autoRenew.label}
-                    </Text>
-                  </View>
+                  <InfoRow
+                    icon="refresh-circle-outline"
+                    label="Auto-Renew"
+                    value={view.autoRenew.label}
+                    valueColor={view.autoRenew.on ? '#22c55e' : '#f97316'}
+                    testID="auto-renew-row"
+                  />
                 </>
               )}
 
               {view.dateRow && (
                 <>
                   <View style={styles.cardDivider} />
-                  <View style={styles.cardRow} data-testid="renewal-date-row">
-                    <View style={styles.cardRowLeft}>
-                      <Ionicons name="calendar" size={22} color="#a1a1aa" />
-                      <Text style={styles.cardRowLabel}>{view.dateRow.label}</Text>
-                    </View>
-                    <Text style={styles.cardRowValue}>{formatDate(view.dateRow.value)}</Text>
-                  </View>
+                  <InfoRow icon="calendar" label={view.dateRow.label} value={formatDate(view.dateRow.value)} testID="renewal-date-row" />
                 </>
               )}
 
