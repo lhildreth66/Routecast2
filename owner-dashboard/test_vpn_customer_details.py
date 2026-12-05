@@ -137,7 +137,7 @@ class VPNCustomerPageTests(unittest.TestCase):
     def test_country_summary_sorting_and_unknown(self):
         users = [
             store(email="a@gmail.com", name="Saudi", customer_country_code="SA", customer_country_source="revenuecat_last_seen"),
-            account("b@gmail.com", name="Georgia", customer_country_code="GE", customer_country_source="revenuecat_last_seen"),
+            account("b@gmail.com", name="Georgia customer", customer_country_code="GE", customer_country_source="revenuecat_last_seen"),
             account("c@gmail.com", name="No location", customer_country_code="US"),
             store(email="d@example.com", customer_country_code="SA", customer_country_source="revenuecat_last_seen"),
         ]
@@ -150,7 +150,7 @@ class VPNCustomerPageTests(unittest.TestCase):
             self.assertIn("Customer geography", page)
             self.assertIn("Country (approx.)", page)
             self.assertIn("<td>Saudi Arabia</td>", page)
-            self.assertLess(page.index("Georgia</td>"), page.index("Saudi</td>"))
+            self.assertLess(page.index("Georgia customer</td>"), page.index("Saudi</td>"))
             self.assertLess(page.index("Saudi</td>"), page.index("No location</td>"))
             self.assertIn("2 of 3 genuine customers", page)
 
