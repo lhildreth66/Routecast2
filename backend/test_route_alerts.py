@@ -94,11 +94,21 @@ def matches(doc, query):  # noqa: ANN001
             if not any(matches(doc, sub) for sub in value):
                 return False
             continue
+        if key == "$and":
+            if not all(matches(doc, sub) for sub in value):
+                return False
+            continue
         if isinstance(value, dict):
             if "$gte" in value:
                 probe = doc.get(key)
                 if probe is None or probe < value["$gte"]:
                     return False
+            if "$gt" in value:
+                probe = doc.get(key)
+                if probe is None or probe <= value["$gt"]:
+                    return False
+            if "$exists" in value and (key in doc) != value["$exists"]:
+                return False
             if "$nin" in value and doc.get(key) in value["$nin"]:
                 return False
             continue
