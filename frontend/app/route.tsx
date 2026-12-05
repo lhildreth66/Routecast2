@@ -25,6 +25,23 @@ import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { footerBottomPadding, headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { InsetHeader, ModalSafeArea } from './components/SafeAreaHeader';
+import { getActionBarBottomPadding } from './utils/layoutInsets';
+import {
+  buildRouteOptions,
+  buildNavigationWaypoints,
+  buildGoogleMapsDirectionsUrl,
+  buildNativeNavigationIntent,
+  getMapsAvoidParam,
+  isCurrentLocationOrigin,
+  getRecommendedOption,
+  getNavigationButtonLabel,
+  decodePolyline,
+  RouteOption,
+  RouteGeometryOption,
+  WeatherRerouteAssessment,
+} from './utils/routeComparison';
+import RecommendedRouteMap from './components/RecommendedRouteMap';
+import RecommendedRouteSection from './components/RecommendedRouteSection';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -146,6 +163,13 @@ interface RouteData {
   reroute_reason: string | null;
   trucker_warnings: string[];
   ai_summary: string | null;
+  // Smart Weather Rerouting Phase 0/1 (Android Compare Routes feature) — additive/optional.
+  route_geometry?: string;
+  route_alternatives?: RouteGeometryOption[];
+  weather_reroute?: WeatherRerouteAssessment | null;
+  // Required user-entered stops, in trip order — must never be dropped/replaced by the
+  // auto-generated shaping waypoints used to bias alternate-route navigation handoff.
+  stops?: { location: string; type?: string }[];
 }
 
 const formatDuration = (minutes: number): string => {
@@ -174,7 +198,28 @@ const getManeuverIcon = (maneuver: string): string => {
 const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
   const usLat = Math.max(25, Math.min(48, centerLat));
   const usLon = Math.max(-124, Math.min(-68, centerLon));
-  
+
+  // Android-only: CARTO's anonymous basemap tiles have been showing an
+  // "API KEY REQUIRED" watermark on Android. Use Esri's no-key light basemap
+  // for Android only; iOS/web keep the original CARTO URL unchanged.
+  const baseTileUrl = Platform.OS === 'android'
+    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+    : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+
+  // Android-only: the Esri Base layer alone has very faint state borders and
+  // no city/highway labels. Esri's companion "Reference" layer is designed to
+  // sit above thematic content (our radar) and adds boundaries + labels back in.
+  const referenceTileUrl = Platform.OS === 'android'
+    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+    : '';
+
+  // Android-only: RainViewer's radar backend has no real tile data past
+  // native zoom 7 (map zoom 8, given zoomOffset -1) — requesting further
+  // returns a "Zoom Level Not Supported" placeholder. maxNativeZoom tells
+  // Leaflet to stop fetching past that point and upscale the last valid,
+  // correctly-georeferenced tile instead (no shift in storm location).
+  const radarMaxNativeZoom = Platform.OS === 'android' ? 8 : undefined;
+
   return `
     <!DOCTYPE html>
     <html>
@@ -331,9 +376,17 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
         }).setView([${usLat}, ${usLon}], 5);
         
         // Light base map
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+        L.tileLayer('${baseTileUrl}', {
           maxZoom: 19
         }).addTo(map);
+        ${referenceTileUrl ? `
+        // Android-only: non-interactive labels/boundaries layer, kept above
+        // the radar precipitation overlay (zIndex 50) via a higher zIndex.
+        L.tileLayer('${referenceTileUrl}', {
+          maxZoom: 19,
+          zIndex: 650,
+          attribution: 'Esri, HERE, Garmin, (c) OpenStreetMap contributors, and the GIS user community'
+        }).addTo(map);` : ''}
         
         // IEM WMS Layer - using correct layer names and version
         var alertsLayer = L.tileLayer.wms('https://mesonet.agron.iastate.edu/cgi-bin/wms/us/wwa.cgi', {
@@ -356,7 +409,7 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
               var latest = frames[frames.length - 1];
               radarLayer = L.tileLayer(
                 'https://tilecache.rainviewer.com' + latest.path + '/512/{z}/{x}/{y}/2/1_1.png',
-                { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1 }
+                { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: ${radarMaxNativeZoom === undefined ? 'undefined' : radarMaxNativeZoom} }
               );
               if (showRadar) radarLayer.addTo(map);
             }
@@ -406,6 +459,19 @@ export default function RouteScreen() {
       : [];
   }, [routeData]);
   const showAllClear = alerts.length === 0 && hazardSegments.length === 0;
+
+  // Compare Routes (Android-only; route.tsx's existing screen/state is otherwise untouched)
+  const [showCompareRoutes, setShowCompareRoutes] = useState(false);
+  const routeOptions: RouteOption[] = useMemo(
+    () => (routeData ? buildRouteOptions(routeData) : []),
+    [routeData]
+  );
+  const hasAlternates = routeOptions.length > 1;
+  const recommendedOption = useMemo(
+    () => getRecommendedOption(routeOptions, routeData?.weather_reroute),
+    [routeOptions, routeData?.weather_reroute]
+  );
+
 
   useEffect(() => {
     console.log('Alerts screen data', {
@@ -546,13 +612,70 @@ export default function RouteScreen() {
 
   const openInMaps = () => {
     if (!routeData) return;
+    // Android: the web Directions URL (origin=...&destination=...) is Google's documented
+    // trip-PREVIEW mechanism — it never auto-launches live navigation, regardless of whether
+    // origin is set or omitted. The native `google.navigation:q=` intent is the only mechanism
+    // that launches LIVE navigation, but it has no origin param at all (always starts from the
+    // device's real GPS position), so it is only ever correct when the user's chosen origin IS
+    // the device's current location — using it for any manually entered address would silently
+    // discard that origin, which is the exact bug fixed in a8c92beb.
+    if (Platform.OS === 'android') {
+      if (isCurrentLocationOrigin(routeData.origin)) {
+        Linking.openURL(buildNativeNavigationIntent(routeData.destination));
+        return;
+      }
+      const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
+      Linking.openURL(buildGoogleMapsDirectionsUrl(routeData.origin, routeData.destination, requiredStops));
+      return;
+    }
     const url = Platform.select({
       ios: `maps://app?saddr=${encodeURIComponent(routeData.origin)}&daddr=${encodeURIComponent(routeData.destination)}`,
-      android: `google.navigation:q=${encodeURIComponent(routeData.destination)}`,
       default: `https://www.google.com/maps/dir/${encodeURIComponent(routeData.origin)}/${encodeURIComponent(routeData.destination)}`,
     });
     Linking.openURL(url);
   };
+
+  // Compare Routes navigation handoff for a NON-primary route (Android only). The primary
+  // route's own "Start Navigation" behavior above is unchanged. Required user-entered stops
+  // are always included and never displaced by the auto-generated shaping waypoints; Google
+  // Maps still computes its own path through them — this biases it toward the selected road,
+  // it does not guarantee exact route preservation.
+  //
+  // An alternate generated by explicitly avoiding tolls/highways gets the avoid preference
+  // applied on top of whichever dispatch mechanism openInMaps() itself would use (native LIVE
+  // intent for a Current Location origin, explicit-origin web Directions URL/Preview for any
+  // manually entered address) — see openInMaps()'s own comment for why both exist. This is
+  // still NOT a guarantee of the exact RouteCast route — Google Maps can still choose a
+  // different specific road even while honoring the avoid preference, which is why the
+  // disclaimer below is shown unconditionally for every non-primary selection, regardless of
+  // generation method.
+  const openInMapsForRoute = (option: RouteOption) => {
+    if (!routeData) return;
+    if (option.index === 0) {
+      openInMaps();
+      return;
+    }
+    const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
+    const avoidParam = getMapsAvoidParam(option.generationMethod);
+    if (Platform.OS === 'android' && avoidParam) {
+      if (isCurrentLocationOrigin(routeData.origin)) {
+        Linking.openURL(buildNativeNavigationIntent(routeData.destination, avoidParam));
+        return;
+      }
+      Linking.openURL(buildGoogleMapsDirectionsUrl(routeData.origin, routeData.destination, requiredStops, [avoidParam]));
+      return;
+    }
+    // Generic (non-avoid) alternates are only ever waypoint-biased — there is no native
+    // live-navigation intent that accepts waypoints, so a Current Location origin here still
+    // falls back to the Preview-mode Directions URL (origin omitted, same as a true GPS start)
+    // rather than losing the route-shaping waypoints entirely.
+    const origin = isCurrentLocationOrigin(routeData.origin) ? null : routeData.origin;
+    const coords = decodePolyline(option.routeGeometry);
+    const waypoints = buildNavigationWaypoints(requiredStops, coords);
+    const url = buildGoogleMapsDirectionsUrl(origin, routeData.destination, waypoints);
+    Linking.openURL(url);
+  };
+
 
   const shareRoute = async () => {
     if (!routeData) return;
@@ -646,6 +769,33 @@ export default function RouteScreen() {
         </View>
       </View>
 
+      {/* View Recommended Route Map — Android only. Shows ONLY the recommended route: no other
+          route lines, no numbered pills, no tap-to-select controls. RouteCast keeps evaluating
+          every alternative internally, but this view (like the default results screen) never
+          displays them — it exists purely so the driver can see the recommended path, start/
+          end points, and relevant weather-warning areas on a map. */}
+      {Platform.OS === 'android' && showCompareRoutes && recommendedOption && (
+        <Modal transparent animationType="slide">
+          <View style={styles.radarModalOverlay}>
+            <View style={styles.radarModalContent}>
+              <View style={styles.radarHeader}>
+                <View style={styles.radarHeaderLeft}>
+                  <Ionicons name="map-outline" size={24} color="#60a5fa" />
+                  <Text style={styles.radarTitle}>Recommended Route Map</Text>
+                </View>
+                <TouchableOpacity onPress={() => setShowCompareRoutes(false)}>
+                  <Ionicons name="close" size={28} color="#fff" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.compareMapWrapFull}>
+                <RecommendedRouteMap route={recommendedOption} />
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
+
       {/* Radar Map Modal */}
       {showRadarMap && (
         <Modal transparent animationType="slide" onRequestClose={() => setShowRadarMap(false)}>
@@ -701,8 +851,10 @@ export default function RouteScreen() {
         </Modal>
       )}
 
-      {/* Reroute Warning */}
-      {routeData.reroute_recommended && (
+      {/* Reroute Warning — iOS only. On Android this is superseded by the Recommended Route
+          section above, which covers both the "safer alternate found" and "no safer
+          alternate" cases with a route-specific Navigate action; iOS is unchanged. */}
+      {Platform.OS !== 'android' && routeData.reroute_recommended && (
         <TouchableOpacity style={styles.rerouteWarning} onPress={openInMaps}>
           <View style={styles.rerouteIcon}>
             <Ionicons name="warning" size={24} color="#fff" />
@@ -716,38 +868,53 @@ export default function RouteScreen() {
       )}
 
       {/* Features Row */}
-      <View style={styles.proFeaturesRow}>
+      <View style={[styles.proFeaturesRow, Platform.OS === 'android' && styles.proFeaturesRowAndroid]}>
         {/* Boondockers */}
         <TouchableOpacity 
-          style={styles.proFeatureCard}
+          style={[styles.proFeatureCard, Platform.OS === 'android' && styles.proFeatureCardAndroid]}
           onPress={() => router.push('/boondockers')}
         >
-          <View style={[styles.proFeatureIcon, { backgroundColor: '#8b4513' }]}>
-            <Ionicons name="bonfire" size={20} color="#fff" />
+          <View style={[styles.proFeatureIcon, Platform.OS === 'android' && styles.proFeatureIconAndroid, { backgroundColor: '#8b4513' }]}>
+            <Ionicons name="bonfire" size={Platform.OS === 'android' ? 16 : 20} color="#fff" />
           </View>
-          <Text style={styles.proFeatureTitle}>Boondockers</Text>
+          <Text
+            style={[styles.proFeatureTitle, Platform.OS === 'android' && styles.proFeatureTitleAndroid]}
+            numberOfLines={2}
+          >
+            Boondockers
+          </Text>
         </TouchableOpacity>
 
         {/* Tractor Trailer */}
         <TouchableOpacity 
-          style={styles.proFeatureCard}
+          style={[styles.proFeatureCard, Platform.OS === 'android' && styles.proFeatureCardAndroid]}
           onPress={() => router.push('/tractor-trailer')}
         >
-          <View style={[styles.proFeatureIcon, { backgroundColor: '#3b82f6' }]}>
-            <Ionicons name="bus" size={20} color="#fff" />
+          <View style={[styles.proFeatureIcon, Platform.OS === 'android' && styles.proFeatureIconAndroid, { backgroundColor: '#3b82f6' }]}>
+            <Ionicons name="bus" size={Platform.OS === 'android' ? 16 : 20} color="#fff" />
           </View>
-          <Text style={styles.proFeatureTitle}>Tractor Trailer</Text>
+          <Text
+            style={[styles.proFeatureTitle, Platform.OS === 'android' && styles.proFeatureTitleAndroid]}
+            numberOfLines={2}
+          >
+            Tractor Trailer
+          </Text>
         </TouchableOpacity>
 
         {/* How To Use */}
         <TouchableOpacity 
-          style={styles.proFeatureCard}
+          style={[styles.proFeatureCard, Platform.OS === 'android' && styles.proFeatureCardAndroid]}
           onPress={() => router.push('/how-to-use')}
         >
-          <View style={[styles.proFeatureIcon, { backgroundColor: '#8b5cf6' }]}>
-            <Ionicons name="help-circle" size={20} color="#fff" />
+          <View style={[styles.proFeatureIcon, Platform.OS === 'android' && styles.proFeatureIconAndroid, { backgroundColor: '#8b5cf6' }]}>
+            <Ionicons name="help-circle" size={Platform.OS === 'android' ? 16 : 20} color="#fff" />
           </View>
-          <Text style={styles.proFeatureTitle}>How To Use</Text>
+          <Text
+            style={[styles.proFeatureTitle, Platform.OS === 'android' && styles.proFeatureTitleAndroid]}
+            numberOfLines={2}
+          >
+            How To Use
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -795,7 +962,23 @@ export default function RouteScreen() {
 
       {/* Content */}
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        
+
+        {/* Recommended Route — Android only, shown first regardless of active tab, so the
+            driver sees ONE recommendation immediately, never a list of alternatives to
+            compare themselves. RecommendedRouteSection is a small, dependency-free component
+            (no advisory expand/collapse, no per-route-type labels) — "View Recommended Route
+            Map" below shows ONLY this same route on a map, never the other internally-
+            calculated alternatives. Lives inside this ScrollView so it can never push
+            tabs/content off-screen. */}
+        {Platform.OS === 'android' && recommendedOption && (
+          <RecommendedRouteSection
+            recommended={recommendedOption}
+            weatherReroute={routeData.weather_reroute}
+            hasAlternates={hasAlternates}
+            onOpenRouteMap={() => setShowCompareRoutes(true)}
+          />
+        )}
+
         {/* Road Conditions Tab */}
         {activeTab === 'conditions' && (
           <View style={styles.conditionsTab}>
@@ -950,7 +1133,10 @@ export default function RouteScreen() {
         {/* Turn-by-Turn Directions Tab */}
         {activeTab === 'directions' && (
           <View style={styles.directionsTab}>
-            <TouchableOpacity style={styles.openMapsBtn} onPress={openInMaps}>
+            <TouchableOpacity
+              style={styles.openMapsBtn}
+              onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
+            >
               <Ionicons name="navigate" size={20} color="#fff" />
               <Text style={styles.openMapsText}>Open in Maps App</Text>
             </TouchableOpacity>
@@ -1000,21 +1186,45 @@ export default function RouteScreen() {
                 <View style={styles.bottomPadding} />
       </ScrollView>
 
-      {/* Bottom Action Bar */}
+      {/* Bottom Action Bar — the ONE persistent, always-visible navigation control in the
+          whole screen. On Android, the middle button always reads/launches the backend's
+          recommended route (there is no manual route selection left anywhere in the UI —
+          the old multi-route map/pill-selection interface was removed, so this can never
+          diverge from what the Recommended Route card/map show). iOS keeps the original,
+          unchanged "Start Navigation" behavior for the primary route. */}
+      {Platform.OS === 'android' && recommendedOption && recommendedOption.index !== 0 && (
+        <Text style={styles.compareCaveatText}>
+          Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
+        </Text>
+      )}
       <View
         style={[
           styles.actionBar,
-          // Keep the footer above the iPhone home indicator and the Android system navigation bar.
-          { paddingBottom: footerBottomPadding(insets.bottom) },
+          // Keep the footer above the system gesture/navigation area. Android uses the
+          // device-verified layoutInsets math shipped in 1.0.179; iOS uses the home-indicator
+          // aware safeArea helper.
+          {
+            paddingBottom:
+              Platform.OS === 'android'
+                ? getActionBarBottomPadding(insets.bottom)
+                : footerBottomPadding(insets.bottom),
+          },
         ]}
       >
         <TouchableOpacity style={styles.actionBtn} onPress={shareRoute}>
           <Ionicons name="share-outline" size={22} color="#fff" />
           <Text style={styles.actionText}>Share</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.navBtn} onPress={openInMaps}>
+        <TouchableOpacity
+          style={styles.navBtn}
+          onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
+        >
           <Ionicons name="navigate" size={24} color="#fff" />
-          <Text style={styles.navText}>Start Navigation</Text>
+          <Text style={styles.navText}>
+            {Platform.OS === 'android' && recommendedOption
+              ? getNavigationButtonLabel(recommendedOption, routeOptions, recommendedOption)
+              : 'Start Navigation'}
+          </Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.actionBtn} onPress={speakSummary}>
           <Ionicons name={isSpeaking ? "stop" : "volume-high"} size={22} color="#fff" />
@@ -1795,6 +2005,19 @@ const styles = StyleSheet.create({
   radarWebView: {
     flex: 1,
   },
+  // Compare Routes styles
+  compareMapWrapFull: {
+    flex: 1,
+  },
+  compareCaveatText: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    textAlign: 'center',
+    marginHorizontal: 24,
+    paddingTop: 8,
+    paddingBottom: 4,
+    backgroundColor: '#18181b',
+  },
   // Chat styles
   chatFab: {
     position: 'absolute',
@@ -1969,6 +2192,14 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 8,
   },
+  // Android-only compacting (smaller tap-safe padding/icon/font) to fix "Boondockers" wrapping
+  // awkwardly on narrower Android widths and to use vertical space more efficiently — iOS keeps
+  // the original proFeaturesRow/proFeatureCard/proFeatureIcon/proFeatureTitle values untouched.
+  proFeaturesRowAndroid: {
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 6,
+  },
   proFeatureCard: {
     flex: 1,
     backgroundColor: '#1a1a1a',
@@ -1978,6 +2209,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#27272a',
   },
+  proFeatureCardAndroid: {
+    padding: 8,
+  },
   proFeatureIcon: {
     width: 40,
     height: 40,
@@ -1986,11 +2220,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
+  proFeatureIconAndroid: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginBottom: 6,
+  },
   proFeatureTitle: {
     color: '#fff',
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  proFeatureTitleAndroid: {
+    // 12 (down just 1pt from the original 13, not the overly-conservative 11 tried first) is
+    // the largest size that keeps "Boondockers" — the longest single word among the three
+    // labels — comfortably on one line given the reduced card padding/gap above; "Tractor
+    // Trailer"/"How To Use" never needed shrinking at all, so this stays as close to the
+    // original size as the actual constraint (Boondockers) requires, not shrunk further.
+    fontSize: 12,
+    lineHeight: 15,
   },
   // Bridge Height Hazards Tab Styles
   bridgesTab: {},

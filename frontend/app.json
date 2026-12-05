@@ -14,10 +14,6 @@
       "resizeMode": "contain",
       "backgroundColor": "#0a0a0a"
     },
-    "notifications": {
-      "androidMode": "collapse",
-      "androidCollapsedTitle": "Weather Alert"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.routecast.app",
@@ -36,7 +32,7 @@
     "android": {
       "package": "com.routecast.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 238,
+      "versionCode": 251,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0a0a0a"
@@ -47,7 +43,6 @@
         "backgroundColor": "#0a0a0a"
       },
       "edgeToEdgeEnabled": true,
-      "pageSize": "16kb",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
@@ -86,7 +81,8 @@
         }
       ],
       "@react-native-community/datetimepicker",
-      "expo-iap"
+      "expo-iap",
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true
