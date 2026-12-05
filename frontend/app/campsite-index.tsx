@@ -10,6 +10,8 @@ import {
   Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import { API_BASE, buildUrl } from '../lib/apiConfig';
@@ -31,6 +33,7 @@ interface CampsiteIndexResult {
 
 export default function CampsiteIndexScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   // ── Location (manual search + explicit GPS only) ────────────────────
   const {
@@ -105,8 +108,8 @@ export default function CampsiteIndexScreen() {
 
   return (
     <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 16) }]}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
         <Text style={styles.title}>Campsite Index</Text>
@@ -309,6 +312,9 @@ const styles = StyleSheet.create({
   },
   backButton: {
     marginBottom: 8,
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
   },
   backText: {
     color: '#FFF',
