@@ -1,0 +1,4 @@
+{
+  "lastApprovedVersion": "1.0.166",
+  "note": "Apple closes a version's pre-release train once it is approved. Raise lastApprovedVersion to the version that ships whenever an App Store release is approved; the next build must use a higher CFBundleShortVersionString."
+}
