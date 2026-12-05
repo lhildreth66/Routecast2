@@ -20,6 +20,7 @@ import {
   startVerificationPolling,
   verifiedDestination,
 } from './utils/verificationStatus';
+import { clearPendingVerification, loadPendingVerification, PendingVerification } from './utils/pendingVerification';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -50,6 +51,18 @@ export default function VerifyEmailScreen() {
   }>();
   const { accessToken, refreshUser } = useAuth();
   const isIos = Platform.OS === 'ios';
+
+  // If the app was relaunched while the user verified on another device, the navigation params are
+  // gone; the signup poll token and email were remembered so verification is still detected.
+  const [storedPending, setStoredPending] = useState<PendingVerification | null>(null);
+  useEffect(() => {
+    if (pollParam) return;
+    let active = true;
+    loadPendingVerification().then((p) => { if (active) setStoredPending(p); });
+    return () => { active = false; };
+  }, [pollParam]);
+  const activePoll = pollParam || storedPending?.poll || '';
+  const activeEmail = emailParam || storedPending?.email || '';
 
   const token = tokenParam || tParam;
 
@@ -137,7 +150,7 @@ export default function VerifyEmailScreen() {
   // True once the account is verified. Prefers the signup poll token; a signed-in
   // user (arriving from Account > Verify) is checked through their own session.
   const checkVerified = useCallback(async (): Promise<boolean> => {
-    if (pollParam) return fetchVerificationStatus(pollParam);
+    if (activePoll) return fetchVerificationStatus(activePoll);
     if (accessToken) {
       try {
         const res = await axios.get(buildUrl('auth/me'), {
@@ -150,17 +163,18 @@ export default function VerifyEmailScreen() {
       }
     }
     return false;
-  }, [pollParam, accessToken]);
+  }, [activePoll, accessToken]);
 
   const goAfterVerified = useCallback(() => {
     if (redirected.current) return;
     redirected.current = true;
+    clearPendingVerification();
     if (accessToken) refreshUser().catch(() => {});
-    router.replace(verifiedDestination({ isIos, hasSession: !!accessToken, email: emailParam }) as any);
-  }, [accessToken, emailParam, isIos, refreshUser]);
+    router.replace(verifiedDestination({ isIos, hasSession: !!accessToken, email: activeEmail }) as any);
+  }, [accessToken, activeEmail, isIos, refreshUser]);
 
   useEffect(() => {
-    if (!waitingForVerification || (!pollParam && !accessToken)) return undefined;
+    if (!waitingForVerification || (!activePoll && !accessToken)) return undefined;
     const stop = startVerificationPolling({ check: checkVerified, onVerified: goAfterVerified });
     // Returning from the mail app: check straight away instead of waiting for the next tick.
     const sub = AppState.addEventListener('change', (state) => {
@@ -170,17 +184,17 @@ export default function VerifyEmailScreen() {
       stop();
       sub.remove();
     };
-  }, [waitingForVerification, pollParam, accessToken, checkVerified, goAfterVerified]);
+  }, [waitingForVerification, activePoll, accessToken, checkVerified, goAfterVerified]);
 
   const handleIveVerified = async () => {
     if (checkingVerified) return;
     setCheckingVerified(true);
     setNotVerifiedYet(false);
     try {
-      if (!pollParam && !accessToken) {
+      if (!activePoll && !accessToken) {
         // Nothing to check against (screen reopened without its signup context):
         // sign-in is the reliable path, and it reflects the verified state.
-        router.replace((emailParam ? `/login?email=${encodeURIComponent(emailParam)}` : '/login') as any);
+        router.replace((activeEmail ? `/login?email=${encodeURIComponent(activeEmail)}` : '/login') as any);
         return;
       }
       if (await checkVerified()) goAfterVerified();

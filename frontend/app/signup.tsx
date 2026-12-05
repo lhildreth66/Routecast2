@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { savePendingVerification } from './utils/pendingVerification';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function SignupScreen() {
@@ -75,6 +76,7 @@ export default function SignupScreen() {
     setLoading(false);
 
     if (result.success) {
+      if (result.verificationPollToken) await savePendingVerification(email.trim(), result.verificationPollToken);
       router.replace({
         pathname: '/verify-email',
         params: {
