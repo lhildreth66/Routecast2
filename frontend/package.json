@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "validate:ios-release": "node scripts/validate-ios-release.js",
     "build:ios": "npm run validate:ios-release && eas build --platform ios --profile production --non-interactive --auto-submit",
-    "eas-build-pre-install": "node scripts/validate-ios-release.js --only-ios-builds"
+    "eas-build-pre-install": "node scripts/validate-ios-release.js --only-ios-builds && node scripts/validate-android-release.js --only-android-builds",
+    "validate:android-release": "node scripts/validate-android-release.js"
   },
   "dependencies": {
     "@expo/ngrok": "^4.1.3",
