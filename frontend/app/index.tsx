@@ -15,6 +15,7 @@ import {
   Modal,
   Dimensions,
   Alert,
+  Linking,
 } from 'react-native';
 
 // Custom TextInput that disables browser autofill on web
@@ -50,6 +51,8 @@ import { useAuth } from '../contexts/AuthContext';
 import * as Notifications from 'expo-notifications';
 import { registerWebPush, deleteWebPushSubscription } from '../lib/webPush';
 import Constants from 'expo-constants';
+import { MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
+import { InsetHeader, ModalSafeArea } from './components/SafeAreaHeader';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -318,7 +321,10 @@ export default function HomeScreen() {
           Alert.alert(
             'Enable Notifications',
             'Notifications are currently disabled for this app. Please enable them in Settings to receive route alerts.',
-            [{ text: 'OK' }],
+            // iOS never shows the permission prompt a second time, so Settings is the only way back.
+            Platform.OS === 'ios'
+              ? [{ text: 'Not Now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { Linking.openSettings(); } }]
+              : [{ text: 'OK' }],
           );
           return;
         }
@@ -1565,18 +1571,25 @@ export default function HomeScreen() {
 
       {/* Radar Map Modal */}
       {showRadarMap && (
-        <Modal transparent animationType="slide">
+        <Modal transparent animationType="slide" onRequestClose={() => setShowRadarMap(false)}>
+          <ModalSafeArea>
           <View style={styles.radarModalOverlay}>
             <View style={styles.radarModalContent}>
-              <View style={[styles.radarHeader, Platform.OS === 'ios' ? { paddingTop: insets.top + 8 } : {}]}>
+              <InsetHeader style={styles.radarHeader} iosGap={8}>
                 <View style={styles.radarHeaderLeft}>
                   <Ionicons name="radio-outline" size={24} color="#22c55e" />
                   <Text style={styles.radarTitle}>Live Weather Radar</Text>
                 </View>
-                <TouchableOpacity onPress={() => setShowRadarMap(false)}>
+                <TouchableOpacity
+                  onPress={() => setShowRadarMap(false)}
+                  style={styles.radarCloseBtn}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close radar"
+                >
                   <Ionicons name="close" size={28} color="#fff" />
                 </TouchableOpacity>
-              </View>
+              </InsetHeader>
               
               {Platform.OS === 'web' ? (
                 <iframe
@@ -1601,6 +1614,7 @@ export default function HomeScreen() {
               )}
             </View>
           </View>
+          </ModalSafeArea>
         </Modal>
       )}
 
@@ -2460,6 +2474,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#27272a',
     borderBottomWidth: 1,
     borderBottomColor: '#3f3f46',
+  },
+  radarCloseBtn: {
+    minHeight: MIN_TOUCH_TARGET,
+    minWidth: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   radarHeaderLeft: {
     flexDirection: 'row',

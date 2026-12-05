@@ -8,6 +8,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { WebView } from 'react-native-webview';
 import { router } from 'expo-router';
 
@@ -374,12 +375,12 @@ export default function RadarMapScreen() {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-          <TouchableOpacity onPress={goHome}>
+        <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+          <TouchableOpacity onPress={goHome} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Weather Radar</Text>
-          <View style={{ width: 24 }} />
+          <View style={{ width: MIN_TOUCH_TARGET }} />
         </View>
         <View style={styles.loadingContent}>
           <ActivityIndicator size="large" color="#eab308" />
@@ -392,12 +393,12 @@ export default function RadarMapScreen() {
   if (error) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-          <TouchableOpacity onPress={goHome}>
+        <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+          <TouchableOpacity onPress={goHome} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Weather Radar</Text>
-          <View style={{ width: 24 }} />
+          <View style={{ width: MIN_TOUCH_TARGET }} />
         </View>
         <View style={styles.errorContainer}>
           <Ionicons name="alert-circle" size={48} color="#ef4444" />
@@ -412,12 +413,12 @@ export default function RadarMapScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-        <TouchableOpacity onPress={goHome}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+        <TouchableOpacity onPress={goHome} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Weather Radar & Alerts</Text>
-        <TouchableOpacity onPress={loadData}>
+        <TouchableOpacity onPress={loadData} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Refresh radar">
           <Ionicons name="refresh" size={22} color="#eab308" />
         </TouchableOpacity>
       </View>
@@ -487,7 +488,7 @@ export default function RadarMapScreen() {
         />
       )}
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: insets.bottom + 8 }]}>
         <Text style={styles.footerText}>
           🌧️ Radar {alerts.length > 0 ? `& ${alerts.length} active alert${alerts.length !== 1 ? 's' : ''}` : '(alerts unavailable)'} • {API_BASE ? 'Live NWS data' : 'Limited mode - backend not connected'}
         </Text>
@@ -519,6 +520,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#27272a',
     backgroundColor: '#18181b',
+  },
+  headerBtn: {
+    minWidth: MIN_TOUCH_TARGET,
+    minHeight: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 18,

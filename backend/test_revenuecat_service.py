@@ -117,6 +117,7 @@ def patch_fetch(monkeypatch, subs):
     monkeypatch.setattr(rc, "fetch_apple_subscriptions", fake)
 
 
+@pytest.mark.asyncio
 async def test_sync_writes_apple_trial_and_notifies_once(monkeypatch, configured):
     user = {"user_id": "u1", "email": "a@b.com", "subscription_status": "inactive"}
     db = make_db(user)
@@ -132,6 +133,7 @@ async def test_sync_writes_apple_trial_and_notifies_once(monkeypatch, configured
     assert configured == ["trial_started"]
 
 
+@pytest.mark.asyncio
 async def test_sync_never_overwrites_google_entitlement(monkeypatch, configured):
     user = {"user_id": "u2", "subscription_provider": "google", "subscription_status": "active", "is_premium": True}
     patch_fetch(monkeypatch, [sub()])
@@ -140,6 +142,7 @@ async def test_sync_never_overwrites_google_entitlement(monkeypatch, configured)
     assert configured == []
 
 
+@pytest.mark.asyncio
 async def test_missing_revenuecat_data_does_not_revoke(monkeypatch, configured):
     user = {"user_id": "u3", "subscription_provider": "apple", "subscription_status": "active", "is_premium": True}
     patch_fetch(monkeypatch, [])
@@ -154,12 +157,93 @@ async def test_missing_revenuecat_data_does_not_revoke(monkeypatch, configured):
     assert user["is_premium"] is True
 
 
+@pytest.mark.asyncio
 async def test_expiry_revokes_apple_user(monkeypatch, configured):
     user = {"user_id": "u4", "subscription_provider": "apple", "subscription_status": "active", "is_premium": True}
     patch_fetch(monkeypatch, [sub(status="expired", gives_access=False)])
     await rc.sync_user(make_db(user), "u4", source="test")
     assert user["is_premium"] is False and user["subscription_status"] == "expired" and user["subscription_plan"] == "free"
     assert configured == ["expired"]
+
+
+# ---------------------------------------------------------------- plan switching
+
+def monthly(**over):
+    return sub(_store_product="routecast_monthly", store_subscription_identifier="2000001", **over)
+
+
+def annual(**over):
+    return sub(_store_product="routecast_annual", store_subscription_identifier="2000002",
+               current_period_ends_at=NOW_MS + 365 * DAY, **over)
+
+
+def test_scheduled_switch_is_not_reported_as_cancellation():
+    # Apple keeps the monthly sub renewing until the switch; it must not read as "auto-renew off".
+    snapshot = rc.evaluate([monthly(auto_renewal_status="will_change_product")])
+    assert snapshot["status"] == "active" and snapshot["is_premium"] and snapshot["auto_renew"]
+    assert snapshot["plan_change_pending"] is True and snapshot["plan"] == "monthly"
+    assert rc.evaluate([monthly()])["plan_change_pending"] is False
+    assert rc.evaluate([monthly(auto_renewal_status="will_not_renew")])["plan_change_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_immediate_upgrade_keeps_premium_and_switches_plan(monkeypatch, configured):
+    user = {"user_id": "u5", "email": "a@b.com", "subscription_provider": "apple",
+            "subscription_status": "active", "is_premium": True, "subscription_plan": "monthly"}
+    db = make_db(user)
+    # Apple ends the monthly sub and starts the annual one; RevenueCat lists both.
+    old = monthly(status="expired", gives_access=False, current_period_ends_at=NOW_MS - 1000)
+    patch_fetch(monkeypatch, [old, annual()])
+    result = await rc.sync_user(db, "u5", source="test")
+    assert result["applied"]
+    assert user["is_premium"] is True and user["subscription_status"] == "active"
+    assert user["subscription_plan"] == "yearly" and user["subscription_provider"] == "apple"
+    assert user["apple_original_transaction_id"] == "2000002"
+    # One user record, no churn emails: active -> active is silent.
+    assert len(db.users.docs) == 1 and configured == []
+    # A replayed webhook/sync changes nothing.
+    await rc.sync_user(db, "u5", source="webhook:PRODUCT_CHANGE")
+    assert user["subscription_plan"] == "yearly" and configured == []
+
+
+@pytest.mark.asyncio
+async def test_overlapping_subscriptions_resolve_to_one_entitlement(monkeypatch, configured):
+    user = {"user_id": "u6", "subscription_provider": "apple", "subscription_status": "active", "is_premium": True}
+    # Both report access at the same moment: the later period end wins deterministically.
+    patch_fetch(monkeypatch, [monthly(), annual()])
+    await rc.sync_user(make_db(user), "u6", source="test")
+    assert user["subscription_plan"] == "yearly" and user["is_premium"] is True
+    patch_fetch(monkeypatch, [annual(), monthly()])
+    await rc.sync_user(make_db(user), "u6", source="test")
+    assert user["subscription_plan"] == "yearly"
+
+
+@pytest.mark.asyncio
+async def test_scheduled_switch_keeps_monthly_access_until_renewal(monkeypatch, configured):
+    user = {"user_id": "u7", "email": "a@b.com", "subscription_provider": "apple",
+            "subscription_status": "active", "is_premium": True, "subscription_plan": "monthly"}
+    patch_fetch(monkeypatch, [monthly(auto_renewal_status="will_change_product")])
+    await rc.sync_user(make_db(user), "u7", source="test")
+    assert user["is_premium"] is True and user["subscription_status"] == "active"
+    assert user["subscription_auto_renew"] is True and user["subscription_plan_change_pending"] is True
+    assert configured == []  # no "canceled" email for a plan change
+
+
+@pytest.mark.asyncio
+async def test_trialing_monthly_switch_keeps_access(monkeypatch, configured):
+    user = {"user_id": "u8", "subscription_provider": "apple", "subscription_status": "trialing", "is_premium": True}
+    patch_fetch(monkeypatch, [monthly(status="expired", gives_access=False), annual()])
+    await rc.sync_user(make_db(user), "u8", source="test")
+    assert user["is_premium"] is True and user["subscription_plan"] == "yearly"
+
+
+@pytest.mark.asyncio
+async def test_switch_never_touches_google_subscribers(monkeypatch, configured):
+    user = {"user_id": "u9", "subscription_provider": "google", "subscription_status": "active",
+            "is_premium": True, "subscription_plan": "monthly"}
+    patch_fetch(monkeypatch, [annual()])
+    result = await rc.sync_user(make_db(user), "u9", source="test")
+    assert not result["applied"] and user["subscription_provider"] == "google" and user["subscription_plan"] == "monthly"
 
 
 class FakeRequest:
@@ -172,6 +256,7 @@ class FakeRequest:
         return self._body
 
 
+@pytest.mark.asyncio
 async def test_webhook_requires_secret_and_resyncs(monkeypatch, configured):
     monkeypatch.setenv("REVENUECAT_WEBHOOK_AUTH", "s3cret")
     user = {"user_id": "u5", "email": "a@b.com", "subscription_status": "inactive"}
@@ -194,6 +279,7 @@ async def test_webhook_requires_secret_and_resyncs(monkeypatch, configured):
     assert unknown["matched"] is False
 
 
+@pytest.mark.asyncio
 async def test_status_refresh_is_throttled_and_apple_only(monkeypatch, configured):
     calls = []
 
@@ -215,6 +301,7 @@ class FakeAuthedRequest(FakeRequest):
     pass
 
 
+@pytest.mark.asyncio
 async def test_legacy_apple_verify_never_trusts_unverified_receipts(monkeypatch, configured):
     user = {"user_id": "u6", "email": "a@b.com", "subscription_status": "inactive"}
     db = make_db(user)

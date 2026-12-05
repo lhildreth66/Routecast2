@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -34,8 +35,8 @@ export default function BoondockersProScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 24 : 16 }]}>
-        <TouchableOpacity onPress={goHome} style={styles.backButton}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+        <TouchableOpacity onPress={goHome} style={styles.backButton} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
           <Ionicons name="home" size={22} color="#fff" />
           <Text style={styles.backText}>Home</Text>
         </TouchableOpacity>
@@ -94,6 +95,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     padding: 6,
+    minHeight: MIN_TOUCH_TARGET,
   },
   backText: {
     color: '#60a5fa',

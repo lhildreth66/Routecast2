@@ -75,7 +75,13 @@ export default function SignupScreen() {
     setLoading(false);
 
     if (result.success) {
-      router.replace({ pathname: '/verify-email', params: { email: email.trim() } });
+      router.replace({
+        pathname: '/verify-email',
+        params: {
+          email: email.trim(),
+          ...(result.verificationPollToken ? { poll: result.verificationPollToken } : {}),
+        },
+      });
     } else {
       setError(result.error || 'Signup failed');
     }

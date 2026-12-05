@@ -12,6 +12,7 @@ import {
   Modal,
   TextInput,
   Dimensions,
+  AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -22,6 +23,8 @@ import { format, parseISO } from 'date-fns';
 import axios from 'axios';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
+import { footerBottomPadding, headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
+import { InsetHeader, ModalSafeArea } from './components/SafeAreaHeader';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -455,7 +458,18 @@ export default function RouteScreen() {
     };
     sendHeartbeat();
     interval = setInterval(sendHeartbeat, 2 * 60 * 1000); // every 2 min
-    return () => clearInterval(interval);
+    // iOS suspends JS timers while backgrounded, so the monitor can go stale
+    // (backend window is 3 min). Refresh as soon as the app is foregrounded again.
+    const appStateSub =
+      Platform.OS === 'ios'
+        ? AppState.addEventListener('change', (state) => {
+            if (state === 'active') sendHeartbeat();
+          })
+        : null;
+    return () => {
+      clearInterval(interval);
+      appStateSub?.remove();
+    };
   }, []);
 
   // Follow-up: fetch NWS hazard alerts — keeps badge count live
@@ -600,20 +614,20 @@ export default function RouteScreen() {
   return (
     <View style={styles.container}>
       {/* Compact Header */}
-      <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-        <TouchableOpacity onPress={() => router.replace('/')} style={styles.backBtn}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+        <TouchableOpacity onPress={() => router.replace('/')} style={styles.backBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
           <Ionicons name="arrow-back" size={24} color="#fff" />
           <Text style={styles.backText}>Back</Text>
         </TouchableOpacity>
         <View style={styles.headerActions}>
-          <TouchableOpacity onPress={() => setShowRadarMap(true)} style={styles.radarBtn}>
+          <TouchableOpacity onPress={() => setShowRadarMap(true)} style={styles.radarBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Open weather radar">
             <Ionicons name="radio-outline" size={18} color="#22c55e" />
             <Text style={styles.radarBtnText}>Radar</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={speakSummary} style={styles.speakBtn}>
+          <TouchableOpacity onPress={speakSummary} style={styles.speakBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel={isSpeaking ? 'Stop audio summary' : 'Play audio summary'}>
             <Ionicons name={isSpeaking ? "stop-circle" : "volume-high"} size={22} color={isSpeaking ? "#ef4444" : "#60a5fa"} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={shareRoute} style={styles.shareBtn}>
+          <TouchableOpacity onPress={shareRoute} style={styles.shareBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Share route">
             <Ionicons name="share-outline" size={22} color="#fff" />
           </TouchableOpacity>
         </View>
@@ -634,18 +648,25 @@ export default function RouteScreen() {
 
       {/* Radar Map Modal */}
       {showRadarMap && (
-        <Modal transparent animationType="slide">
+        <Modal transparent animationType="slide" onRequestClose={() => setShowRadarMap(false)}>
+          <ModalSafeArea>
           <View style={styles.radarModalOverlay}>
             <View style={styles.radarModalContent}>
-              <View style={[styles.radarHeader, Platform.OS === 'ios' ? { paddingTop: insets.top + 8 } : {}]}>
+              <InsetHeader style={styles.radarHeader} iosGap={8}>
                 <View style={styles.radarHeaderLeft}>
                   <Ionicons name="radio-outline" size={24} color="#22c55e" />
                   <Text style={styles.radarTitle}>Live Weather Radar</Text>
                 </View>
-                <TouchableOpacity onPress={() => setShowRadarMap(false)}>
+                <TouchableOpacity
+                  onPress={() => setShowRadarMap(false)}
+                  style={styles.radarCloseBtn}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close radar"
+                >
                   <Ionicons name="close" size={28} color="#fff" />
                 </TouchableOpacity>
-              </View>
+              </InsetHeader>
               
               {Platform.OS === 'web' ? (
                 <iframe
@@ -676,6 +697,7 @@ export default function RouteScreen() {
               )}
             </View>
           </View>
+          </ModalSafeArea>
         </Modal>
       )}
 
@@ -979,7 +1001,13 @@ export default function RouteScreen() {
       </ScrollView>
 
       {/* Bottom Action Bar */}
-      <View style={styles.actionBar}>
+      <View
+        style={[
+          styles.actionBar,
+          // Keep the footer above the iPhone home indicator and the Android system navigation bar.
+          { paddingBottom: footerBottomPadding(insets.bottom) },
+        ]}
+      >
         <TouchableOpacity style={styles.actionBtn} onPress={shareRoute}>
           <Ionicons name="share-outline" size={22} color="#fff" />
           <Text style={styles.actionText}>Share</Text>
@@ -1052,6 +1080,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 6,
     gap: 4,
+    minHeight: MIN_TOUCH_TARGET,
+    minWidth: MIN_TOUCH_TARGET,
   },
   backText: {
     color: '#60a5fa',
@@ -1065,6 +1095,10 @@ const styles = StyleSheet.create({
   },
   shareBtn: {
     padding: 6,
+    minHeight: MIN_TOUCH_TARGET,
+    minWidth: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statsBar: {
     flexDirection: 'row',
@@ -1106,6 +1140,10 @@ const styles = StyleSheet.create({
   },
   speakBtn: {
     padding: 6,
+    minHeight: MIN_TOUCH_TARGET,
+    minWidth: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   safetyBanner: {
     flexDirection: 'row',
@@ -1714,6 +1752,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     marginRight: 8,
     gap: 4,
+    minHeight: 36,
   },
   radarBtnText: {
     color: '#22c55e',
@@ -1736,6 +1775,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#27272a',
     borderBottomWidth: 1,
     borderBottomColor: '#3f3f46',
+  },
+  radarCloseBtn: {
+    minHeight: MIN_TOUCH_TARGET,
+    minWidth: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   radarHeaderLeft: {
     flexDirection: 'row',

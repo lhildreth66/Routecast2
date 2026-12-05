@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding } from './utils/safeArea';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import { router } from 'expo-router';
 
@@ -24,7 +25,7 @@ export default function TruckerAlertsScreen() {
   if (!routeData) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
+        <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
           <TouchableOpacity onPress={goHome}>
             <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
           </TouchableOpacity>
@@ -44,7 +45,7 @@ export default function TruckerAlertsScreen() {
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
         <TouchableOpacity onPress={goHome}>
           <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
         </TouchableOpacity>

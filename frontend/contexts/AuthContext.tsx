@@ -169,11 +169,15 @@ interface User {
   email: string;
   name?: string;
   email_verified: boolean;
+  created_at?: string;
   entitlement_state?: 'FREE_TIER' | 'TRIAL_ACTIVE' | 'SUBSCRIPTION_ACTIVE' | 'EXPIRED';
   subscription_status: string;
   subscription_plan: string;
   subscription_provider?: string;
   subscription_expiration?: string;
+  subscription_auto_renew?: boolean | null;
+  subscription_billing_issue?: boolean | null;
+  subscription_plan_change_pending?: boolean | null;
   is_premium: boolean;
   entitlements: string[];
   trial_available: boolean;
@@ -192,7 +196,7 @@ interface AuthContextType extends AuthState {
   isAuthenticated: boolean;
   isPremium: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  signup: (email: string, password: string, name?: string, plan?: string) => Promise<{ success: boolean; error?: string }>;
+  signup: (email: string, password: string, name?: string, plan?: string) => Promise<{ success: boolean; error?: string; verificationPollToken?: string }>;
   loginWithTokens: (accessToken: string, refreshToken: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -386,7 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password: string,
     name?: string,
     plan?: string,
-  ): Promise<{ success: boolean; error?: string }> => {
+  ): Promise<{ success: boolean; error?: string; verificationPollToken?: string }> => {
     try {
       const response = await fetch(buildUrl('auth/signup'), {
         method: 'POST',
@@ -407,9 +411,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, error: message || 'Signup failed. Please try again.' };
       }
 
-      // Backend returns 201 with a message — no tokens.
-      // User must verify email → Stripe checkout → /welcome before logging in.
-      return { success: true };
+      // Backend returns 201 with a message — no session tokens. The poll token only
+      // lets the verify-email screen ask whether the account has been verified yet.
+      return {
+        success: true,
+        verificationPollToken: typeof data?.verification_poll_token === 'string' ? data.verification_poll_token : undefined,
+      };
     } catch (err: any) {
       const message = typeof err?.message === 'string' ? err.message : 'Signup failed. Please try again.';
       return { success: false, error: message };
