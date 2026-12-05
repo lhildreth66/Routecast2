@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<!--
+  Dev-only preview tool. NOT part of the Expo/Android app bundle.
+  Open this file directly in any browser to visually validate the Android-only
+  radar map layer stack (Esri Base -> Esri Reference labels -> NWS alerts ->
+  RainViewer precipitation) before approving/building the real app change.
+
+  Mirrors the exact tile URLs, attribution, and zIndex values used in
+  frontend/app/index.tsx and frontend/app/route.tsx for Platform.OS === 'android'.
+-->
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RouteCast Android Radar Layer Preview</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; font-family: sans-serif; }
+    #map { width: 100%; height: calc(100% - 44px); }
+    #bar {
+      height: 44px; display: flex; align-items: center; gap: 10px;
+      padding: 0 12px; background: #1a1a1a; color: #fff; font-size: 13px;
+    }
+    #bar button {
+      background: #eab308; border: none; border-radius: 6px; padding: 6px 12px;
+      font-weight: 600; cursor: pointer;
+    }
+    #bar button.off { background: #3f3f46; color: #fff; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <button id="radarBtn">Radar: ON</button>
+    <span>Esri Base + Reference labels (Android path) + NWS alerts + RainViewer</span>
+  </div>
+  <div id="map"></div>
+  <script>
+    var map = L.map('map', { zoomControl: true, minZoom: 3, maxZoom: 10 })
+      .setView([39.8283, -98.5795], 5);
+
+    // 1. Basemap (bottom)
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19
+    }).addTo(map);
+
+    // 2. NWS watch/warning/advisory colors (same as app)
+    L.tileLayer.wms('https://mesonet.agron.iastate.edu/cgi-bin/wms/us/wwa.cgi', {
+      layers: 'warnings_c', format: 'image/png', transparent: true, version: '1.3.0', opacity: 0.8
+    }).addTo(map);
+
+    // 3. Precipitation radar (middle) — zIndex 50, same as app
+    var radarLayer = null, showRadar = true;
+    fetch('https://api.rainviewer.com/public/weather-maps.json')
+      .then(r => r.json())
+      .then(data => {
+        var frames = data.radar.past;
+        if (frames.length > 0) {
+          var latest = frames[frames.length - 1];
+          radarLayer = L.tileLayer(
+            'https://tilecache.rainviewer.com' + latest.path + '/512/{z}/{x}/{y}/2/1_1.png',
+            { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: 8 }
+          );
+          if (showRadar) radarLayer.addTo(map);
+        }
+      });
+    document.getElementById('radarBtn').onclick = function () {
+      showRadar = !showRadar;
+      this.classList.toggle('off', !showRadar);
+      this.textContent = 'Radar: ' + (showRadar ? 'ON' : 'OFF');
+      if (showRadar && radarLayer) radarLayer.addTo(map);
+      else if (radarLayer) map.removeLayer(radarLayer);
+    };
+
+    // 4. Reference labels/boundaries (top) — zIndex 650, same as app.
+    // Non-interactive: tile layers never capture pointer events in Leaflet;
+    // only the map container handles pan/zoom gestures.
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      zIndex: 650,
+      attribution: 'Esri, HERE, Garmin, (c) OpenStreetMap contributors, and the GIS user community'
+    }).addTo(map);
+  </script>
+</body>
+</html>
