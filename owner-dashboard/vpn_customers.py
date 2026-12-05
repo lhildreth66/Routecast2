@@ -4,6 +4,7 @@ Every label is derived only from fields recorded on the account. Anything that c
 verified from those fields is "Needs Verification", never guessed and never "spam".
 """
 import os
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -133,3 +134,43 @@ def summarize(users, now=None):
             genuine["today"] += registered.astimezone(EASTERN).date() == today
             genuine["last_7_days"] += registered >= week_ago
     return {"genuine": genuine, "test": test}
+
+
+@lru_cache(maxsize=1)
+def country_names():
+    # Existing offline GeoNames dependency; no third-party location lookups.
+    import geonamescache
+    return {code: country["name"] for code, country in geonamescache.GeonamesCache().get_countries().items()}
+
+
+def country_code(user):
+    if user.get("customer_country_source") != "revenuecat_last_seen":
+        return None
+    value = user.get("customer_country_code")
+    if not isinstance(value, str):
+        return None
+    code = value.strip().upper()
+    if len(code) != 2 or not code.isascii() or not code.isalpha():
+        return None
+    return code if code in country_names() else None
+
+
+def country_label(user):
+    code = country_code(user)
+    return country_names()[code] if code else "Unknown"
+
+
+def summarize_geography(users, now=None):
+    now = now or datetime.now(timezone.utc)
+    groups = {}
+    for user in users:
+        status = classify(user, now)
+        if status == TEST:
+            continue
+        code = country_code(user)
+        group = groups.setdefault(code, {"country": country_names()[code] if code else "Unknown",
+                                         "total": 0, **{s: 0 for s in GENUINE_STATUSES}})
+        group["total"] += 1
+        group[status] += 1
+    return sorted(groups.values(), key=lambda group: (group["country"] == "Unknown",
+                                                        -group["total"], group["country"]))
