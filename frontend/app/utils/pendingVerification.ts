@@ -62,3 +62,31 @@ export async function loadPendingVerification(
     return null;
   }
 }
+
+export interface ResumeVerifiedLoginDeps {
+  load: () => Promise<PendingVerification | null>;
+  /** True when the backend reports the account behind this poll token as verified. */
+  check: (poll: string) => Promise<boolean>;
+  clear: () => Promise<void>;
+  /** Navigates (router.replace) to the given route. */
+  replace: (route: string) => void;
+  /** Builds the Sign In route for a verified account, e.g. /login?verified=1&email=... */
+  loginRoute: (email: string) => string;
+  /** Returns false once the screen has gone away, so a late answer never navigates. */
+  isActive?: () => boolean;
+}
+
+/**
+ * Called when the app (re)opens on the Sign In screen: if an email verification was pending and the
+ * account has since been verified on another device, forget it and send the customer to the Sign In
+ * screen for that account (banner + email prefilled). Resolves true only when it navigated.
+ */
+export async function resumeVerifiedLogin(deps: ResumeVerifiedLoginDeps): Promise<boolean> {
+  const pending = await deps.load();
+  if (!pending) return false;
+  if (!(await deps.check(pending.poll))) return false;
+  if (deps.isActive && !deps.isActive()) return false;
+  await deps.clear();
+  deps.replace(deps.loginRoute(pending.email));
+  return true;
+}

@@ -133,3 +133,47 @@ describe('verifying on another device while RouteCast was terminated by iOS', ()
     expect(pending && (await fetchVerificationStatus(pending.poll, fetchImpl))).toBe(true);
   });
 });
+
+import * as fs from 'fs';
+import * as path from 'path';
+import { resumeVerifiedLogin } from '../app/utils/pendingVerification';
+import { verifiedLoginRoute } from '../app/utils/verificationStatus';
+
+describe('the customer is REDIRECTED to the Sign In screen (not just shown a banner)', () => {
+  const pending = { email: 'driver@example.com', poll: 'u1.secret', savedAt: 1 };
+
+  it('relaunched app: verified elsewhere -> forgets the pending verification and navigates to Sign In with the verified flag and email', async () => {
+    const replace = jest.fn();
+    const clear = jest.fn().mockResolvedValue(undefined);
+    const navigated = await resumeVerifiedLogin({
+      load: async () => pending, check: async () => true, clear, replace, loginRoute: verifiedLoginRoute,
+    });
+    expect(navigated).toBe(true);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login?verified=1&email=driver%40example.com');
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('not verified yet, nothing pending, or screen already gone: never navigates', async () => {
+    const replace = jest.fn();
+    const base = { clear: async () => {}, replace, loginRoute: verifiedLoginRoute };
+    expect(await resumeVerifiedLogin({ ...base, load: async () => pending, check: async () => false })).toBe(false);
+    expect(await resumeVerifiedLogin({ ...base, load: async () => null, check: async () => true })).toBe(false);
+    expect(await resumeVerifiedLogin({ ...base, load: async () => pending, check: async () => true, isActive: () => false })).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('waiting on the Check Your Email screen: the redirect target is the Sign In route on iOS', () => {
+    const { verifiedDestination } = require('../app/utils/verificationStatus');
+    expect(verifiedDestination({ isIos: true, hasSession: false, email: 'driver@example.com' })).toMatch(/^\/login\?verified=1&email=/);
+  });
+
+  it('both screens actually navigate with router.replace to those routes (wiring check)', () => {
+    const verifyScreen = fs.readFileSync(path.resolve(__dirname, '../app/verify-email.tsx'), 'utf8');
+    expect(verifyScreen).toMatch(/router\.replace\(verifiedDestination\(/);
+    expect(verifyScreen).toMatch(/startVerificationPolling\(\{ check: checkVerified, onVerified: goAfterVerified \}\)/);
+    const loginScreen = fs.readFileSync(path.resolve(__dirname, '../app/login.tsx'), 'utf8');
+    expect(loginScreen).toMatch(/resumeVerifiedLogin\(\{/);
+    expect(loginScreen).toMatch(/replace: \(route\) => router\.replace\(route as any\)/);
+  });
+});

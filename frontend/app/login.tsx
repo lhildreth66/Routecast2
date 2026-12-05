@@ -13,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { clearPendingVerification, loadPendingVerification } from './utils/pendingVerification';
+import { clearPendingVerification, loadPendingVerification, resumeVerifiedLogin } from './utils/pendingVerification';
 import { fetchVerificationStatus, verifiedLoginRoute } from './utils/verificationStatus';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -132,12 +132,14 @@ export default function LoginScreen() {
   useEffect(() => {
     if (verified === '1') return;
     let active = true;
-    (async () => {
-      const pending = await loadPendingVerification();
-      if (!pending || !(await fetchVerificationStatus(pending.poll)) || !active) return;
-      await clearPendingVerification();
-      router.replace(verifiedLoginRoute(pending.email) as any);
-    })();
+    resumeVerifiedLogin({
+      load: loadPendingVerification,
+      check: fetchVerificationStatus,
+      clear: clearPendingVerification,
+      replace: (route) => router.replace(route as any),
+      loginRoute: verifiedLoginRoute,
+      isActive: () => active,
+    });
     return () => { active = false; };
   }, [verified]);
 
