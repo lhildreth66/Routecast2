@@ -5,6 +5,7 @@ Handles signup, login, email verification, password reset, and user profile.
 Flow:  signup → verify-email (302 → Stripe Checkout) → /welcome (activate + JWT)
 """
 from fastapi import APIRouter, HTTPException, Depends, Header, Request, BackgroundTasks
+from fastapi import Query as FastQuery   # avoid shadowing
 from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
 from pydantic import BaseModel
 from typing import Optional
@@ -13,6 +14,7 @@ import hmac
 import hashlib
 import logging
 import os
+import secrets
 from html import escape as html_escape
 from urllib.parse import quote as urlquote
 
@@ -97,6 +99,44 @@ def get_db(request: Request):
     return request.app.state.db
 
 
+VERIFICATION_POLL_HOURS = 24
+
+
+def _new_poll_token(user_id: str) -> str:
+    """Opaque token the signup screen uses to ask "is this account verified yet?".
+
+    The user id prefix makes the lookup an indexed read; the random part is the
+    secret. It can only ever reveal a boolean, never log anyone in.
+    """
+    return f"{user_id}.{secrets.token_urlsafe(24)}"
+
+
+@router.get("/verification-status")
+async def verification_status(request: Request, poll: str = FastQuery("", max_length=200)):
+    """Report whether the account behind a signup poll token has verified its email.
+
+    Unknown, expired and malformed tokens all answer ``{"verified": false}`` so the
+    endpoint cannot be used to discover which emails are registered.
+    """
+    db = get_db(request)
+    user_id, _, _secret = poll.partition(".")
+    verified = False
+    if user_id and _secret:
+        user = await db.users.find_one({"user_id": user_id})
+        stored = (user or {}).get("verification_poll_token")
+        expires = (user or {}).get("verification_poll_expires")
+        if isinstance(expires, datetime) and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if (
+            isinstance(stored, str)
+            and hmac.compare_digest(stored.encode(), poll.encode())
+            and isinstance(expires, datetime)
+            and expires > datetime.now(timezone.utc)
+        ):
+            verified = bool(user.get("email_verified"))
+    return JSONResponse(content={"verified": verified}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/signup")
 async def signup(
     user_data: UserCreate,
@@ -158,10 +198,21 @@ async def signup(
                 user["user_id"], _notify_exc,
             )
 
-        return JSONResponse(
-            status_code=201,
-            content={"message": "Check your email to verify your account."},
-        )
+        # The poll token only powers the iPhone's automatic "you're verified" redirect. It is strictly
+        # best-effort: the account and verification email already exist, so a failure here must never
+        # turn a successful signup into an error (older apps never read this field).
+        response_content = {"message": "Check your email to verify your account."}
+        try:
+            poll_token = _new_poll_token(user["user_id"])
+            await update_user(db, user["user_id"], {
+                "verification_poll_token": poll_token,
+                "verification_poll_expires": datetime.now(timezone.utc) + timedelta(hours=VERIFICATION_POLL_HOURS),
+            })
+            response_content["verification_poll_token"] = poll_token
+        except Exception as _poll_exc:
+            logger.warning("verification poll token not stored user_id=%s error=%s", user["user_id"], _poll_exc)
+
+        return JSONResponse(status_code=201, content=response_content)
     except HTTPException as e:
         return JSONResponse(status_code=e.status_code, content={"detail": e.detail})
     except Exception as e:
@@ -669,6 +720,16 @@ async def change_password(
     return {"message": "Password changed successfully"}
 
 
+def _recorded_flag(user: dict, field: str, is_premium: bool) -> Optional[bool]:
+    """Return a provider-recorded boolean only while the user has access.
+
+    Values are written by the Apple/RevenueCat sync; a lapsed or never-subscribed
+    account must not report a stale "auto-renew on". Non-bool values become None.
+    """
+    value = user.get(field)
+    return value if is_premium and isinstance(value, bool) else None
+
+
 @router.get("/me", response_model=UserMeResponse)
 async def get_me(request: Request, current_user: dict = Depends(get_current_user)):
     """Get current user profile and subscription status"""
@@ -742,6 +803,9 @@ async def get_me(request: Request, current_user: dict = Depends(get_current_user
         trial_available=trial_available,
         trial_days_remaining=trial_days_remaining,
         entitlement_state=entitlement_state,
+        subscription_auto_renew=_recorded_flag(user, "subscription_auto_renew", is_premium),
+        subscription_billing_issue=_recorded_flag(user, "subscription_billing_issue", is_premium),
+        subscription_plan_change_pending=_recorded_flag(user, "subscription_plan_change_pending", is_premium),
     )
 
 

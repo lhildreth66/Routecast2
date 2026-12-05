@@ -95,6 +95,11 @@ class UserMeResponse(UserResponse):
     trial_available: bool = False
     trial_days_remaining: Optional[int] = None
     entitlement_state: EntitlementState = EntitlementState.FREE_TIER
+    # Renewal details recorded from the billing provider (Apple via RevenueCat).
+    # None means the provider did not report the value.
+    subscription_auto_renew: Optional[bool] = None
+    subscription_billing_issue: Optional[bool] = None
+    subscription_plan_change_pending: Optional[bool] = None
 
 
 # ==================== Auth Models ====================

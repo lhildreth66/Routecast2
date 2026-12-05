@@ -151,6 +151,10 @@ def evaluate(subscriptions: list[dict], entitlement: str = "premium") -> Optiona
     rc_status = sub.get("status")
     gives_access = bool(sub.get("gives_access"))
     will_not_renew = sub.get("auto_renewal_status") == "will_not_renew"
+    # Apple reports a scheduled crossgrade/downgrade (e.g. monthly -> annual at
+    # renewal) as "will_change_product"; the subscription still renews, so it is
+    # neither "canceling" nor auto-renew off.
+    plan_change_pending = gives_access and sub.get("auto_renewal_status") == "will_change_product"
     billing_issue = rc_status in ("in_grace_period", "in_billing_retry")
 
     if gives_access and rc_status == "trialing":
@@ -181,6 +185,7 @@ def evaluate(subscriptions: list[dict], entitlement: str = "premium") -> Optiona
         "environment": "sandbox" if sub.get("environment") == "sandbox" else "production",
         "auto_renew": not will_not_renew and gives_access,
         "billing_issue": billing_issue,
+        "plan_change_pending": plan_change_pending,
         "original_transaction_id": str(sub["store_subscription_identifier"]) if sub.get("store_subscription_identifier") else None,
         "revenuecat_status": rc_status,
     }
@@ -249,6 +254,7 @@ async def sync_user(db, user_id: str, *, source: str, notify: bool = True) -> di
         "subscription_environment": snapshot["environment"],
         "subscription_auto_renew": snapshot["auto_renew"],
         "subscription_billing_issue": snapshot["billing_issue"],
+        "subscription_plan_change_pending": snapshot["plan_change_pending"],
         "subscription_started_at": snapshot["started_at"],
         "revenuecat_synced_at": now,
         "updated_at": now,
