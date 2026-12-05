@@ -107,7 +107,7 @@ export default function CampsiteIndexScreen() {
   };
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}>
       <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 16) }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
           <Text style={styles.backText}>← Back</Text>

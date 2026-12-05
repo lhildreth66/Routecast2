@@ -230,7 +230,7 @@ export default function CasinosScreen() {
                           </View>
                         )}
                       </View>
-                      <TouchableOpacity onPress={() => openInMaps(spot)}>
+                      <TouchableOpacity onPress={() => openInMaps(spot)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel="Navigate">
                         <Ionicons name="navigate" size={22} color="#0ea5e9" />
                       </TouchableOpacity>
                     </View>

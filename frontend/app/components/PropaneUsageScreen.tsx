@@ -44,11 +44,11 @@ const Stepper = ({
   <View style={s.stepRow}>
     <Text style={s.stepLabel}>{label}</Text>
     <View style={s.stepControls}>
-      <TouchableOpacity style={s.stepBtn} onPress={onDec}>
+      <TouchableOpacity style={s.stepBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} onPress={onDec}>
         <Text style={s.stepBtnTxt}>−</Text>
       </TouchableOpacity>
       <Text style={s.stepVal}>{display}</Text>
-      <TouchableOpacity style={s.stepBtn} onPress={onInc}>
+      <TouchableOpacity style={s.stepBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} onPress={onInc}>
         <Text style={s.stepBtnTxt}>+</Text>
       </TouchableOpacity>
     </View>

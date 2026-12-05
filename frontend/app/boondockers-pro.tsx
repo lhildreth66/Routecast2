@@ -44,7 +44,11 @@ export default function BoondockersProScreen() {
         <View style={styles.placeholder} />
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.intro}>
           <Ionicons name="bonfire" size={48} color="#8b4513" />
           <Text style={styles.introTitle}>Boondockers</Text>

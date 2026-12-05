@@ -56,7 +56,7 @@ export default function NotificationHistoryScreen() {
         data={items}
         keyExtractor={(item) => item.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor="#fff" />}
-        contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+        contentContainerStyle={[items.length === 0 ? styles.emptyContainer : null, { paddingBottom: insets.bottom + 16 }]}
         ListEmptyComponent={<Text style={styles.emptyText}>No notifications yet.</Text>}
         renderItem={({ item }) => (
           <TouchableOpacity

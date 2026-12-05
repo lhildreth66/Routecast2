@@ -655,11 +655,11 @@ export default function SubscriptionScreen() {
           </Text>
 
           <View style={styles.legalLinks}>
-            <TouchableOpacity onPress={() => Linking.openURL('https://routecastweather.com/privacy')}>
+            <TouchableOpacity onPress={() => Linking.openURL('https://routecastweather.com/privacy')} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
               <Text style={styles.legalLinkText}>Privacy Policy</Text>
             </TouchableOpacity>
             <Text style={styles.legalSeparator}> · </Text>
-            <TouchableOpacity onPress={() => Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}>
+            <TouchableOpacity onPress={() => Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
               <Text style={styles.legalLinkText}>Terms of Use</Text>
             </TouchableOpacity>
           </View>

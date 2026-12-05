@@ -62,7 +62,10 @@ export default function TruckerAlertsScreen() {
       </View>
 
       {/* Warnings Content */}
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 16 }]}
+        showsVerticalScrollIndicator={false}
+      >
         {hasWarnings ? (
           <View style={styles.warningsContainer}>
             <Text style={styles.warningCount}>

@@ -1172,6 +1172,7 @@ export default function HomeScreen() {
                 </View>
                 <TouchableOpacity 
                   style={styles.radarHomeBtn}
+                  hitSlop={TOUCH_SLOP}
                   onPress={() => setShowRadarMap(true)}
                 >
                   <Ionicons name="radio-outline" size={18} color="#22c55e" />
@@ -1179,6 +1180,7 @@ export default function HomeScreen() {
                 </TouchableOpacity>
                 <TouchableOpacity 
                   style={styles.accountButton}
+                  hitSlop={TOUCH_SLOP}
                   onPress={() => router.push('/account')}
                   data-testid="account-btn"
                 >
@@ -1225,6 +1227,7 @@ export default function HomeScreen() {
                     <TouchableOpacity 
                       onPress={() => { setOrigin(''); setOriginIsCurrentLocation(false); setOriginCoords(null); setOriginSuggestions([]); setShowOriginSuggestions(false); }} 
                       style={styles.clearButton}
+                      hitSlop={TOUCH_SLOP}
                       data-testid="clear-origin-btn"
                     >
                       <Ionicons name="close-circle" size={18} color="#6b7280" />
@@ -1283,7 +1286,7 @@ export default function HomeScreen() {
                         color="#f59e0b" 
                       />
                       <Text style={styles.stopText} numberOfLines={1}>{stop.location}</Text>
-                      <TouchableOpacity onPress={() => removeStop(index)}>
+                      <TouchableOpacity onPress={() => removeStop(index)} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Remove stop">
                         <Ionicons name="close-circle" size={18} color="#6b7280" />
                       </TouchableOpacity>
                     </View>
@@ -1326,12 +1329,13 @@ export default function HomeScreen() {
                     <TouchableOpacity 
                       onPress={() => { setDestination(''); setDestinationIsCurrentLocation(false); setDestinationCoords(null); setDestSuggestions([]); setShowDestSuggestions(false); }} 
                       style={styles.clearButton}
+                      hitSlop={TOUCH_SLOP}
                       data-testid="clear-destination-btn"
                     >
                       <Ionicons name="close-circle" size={18} color="#6b7280" />
                     </TouchableOpacity>
                   )}
-                  <TouchableOpacity onPress={swapLocations} style={styles.swapButton}>
+                  <TouchableOpacity onPress={swapLocations} style={styles.swapButton} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Swap origin and destination">
                     <Ionicons name="swap-vertical" size={20} color="#60a5fa" />
                   </TouchableOpacity>
                 </View>
@@ -1643,7 +1647,7 @@ export default function HomeScreen() {
                       </View>
                     </View>
                     {showFavorites ? (
-                      <TouchableOpacity onPress={() => removeFavorite(route.id)}>
+                      <TouchableOpacity onPress={() => removeFavorite(route.id)} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Remove favorite">
                         <Ionicons name="heart-dislike" size={20} color="#ef4444" />
                       </TouchableOpacity>
                     ) : (
@@ -1694,7 +1698,12 @@ export default function HomeScreen() {
             <View style={[styles.modalContent, { paddingBottom: Math.max(Platform.OS === 'ios' ? 40 : 20, insets.bottom + 20) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Select Departure Time</Text>
-                <TouchableOpacity onPress={() => setShowDatePicker(false)}>
+                <TouchableOpacity onPress={() => setShowDatePicker(false)}
+                  style={styles.modalCloseBtn}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close departure time"
+                >
                   <Ionicons name="close" size={24} color="#fff" />
                 </TouchableOpacity>
               </View>
@@ -1832,7 +1841,12 @@ export default function HomeScreen() {
             <View style={[styles.modalContent, { paddingBottom: Math.max(Platform.OS === 'ios' ? 40 : 20, insets.bottom + 20) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Add Stop</Text>
-                <TouchableOpacity onPress={() => { setShowAddStop(false); setStopSuggestions([]); setShowStopSuggestions(false); }}>
+                <TouchableOpacity onPress={() => { setShowAddStop(false); setStopSuggestions([]); setShowStopSuggestions(false); }}
+                  style={styles.modalCloseBtn}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close add stop"
+                >
                   <Ionicons name="close" size={24} color="#fff" />
                 </TouchableOpacity>
               </View>
@@ -1854,6 +1868,7 @@ export default function HomeScreen() {
                     <TouchableOpacity
                       onPress={() => { setNewStopLocation(''); setStopSuggestions([]); setShowStopSuggestions(false); }}
                       style={styles.clearButton}
+                      hitSlop={TOUCH_SLOP}
                     >
                       <Ionicons name="close-circle" size={18} color="#6b7280" />
                     </TouchableOpacity>
@@ -1922,7 +1937,12 @@ export default function HomeScreen() {
             <View style={[styles.modalContent, { paddingBottom: Math.max(Platform.OS === 'ios' ? 40 : 20, insets.bottom + 20) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Select Vehicle Type</Text>
-                <TouchableOpacity onPress={() => setShowVehicleSelector(false)}>
+                <TouchableOpacity onPress={() => setShowVehicleSelector(false)}
+                  style={styles.modalCloseBtn}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close vehicle type"
+                >
                   <Ionicons name="close" size={24} color="#fff" />
                 </TouchableOpacity>
               </View>
@@ -2108,6 +2128,12 @@ const styles = StyleSheet.create({
     color: '#22c55e',
     fontSize: 12,
     fontWeight: '600',
+  },
+  modalCloseBtn: {
+    minWidth: MIN_TOUCH_TARGET,
+    minHeight: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   swapButton: {
     padding: 8,

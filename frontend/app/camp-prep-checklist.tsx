@@ -80,7 +80,7 @@ export default function CampPrepChecklistScreen() {
                 />
                 <Text style={[styles.itemText, item.checked && styles.itemTextChecked]}>{item.text}</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => deleteItem(item.id)}>
+              <TouchableOpacity onPress={() => deleteItem(item.id)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel="Delete item">
                 <Ionicons name="trash-outline" size={20} color="#ef4444" />
               </TouchableOpacity>
             </View>

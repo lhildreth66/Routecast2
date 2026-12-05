@@ -281,7 +281,7 @@ export default function FreeCampingScreen() {
                 <View style={styles.locationChip}>
                   <Ionicons name="location" size={14} color="#06b6d4" />
                   <Text style={styles.locationChipText} numberOfLines={1}>{locationLabel}</Text>
-                  <TouchableOpacity onPress={clearManualLocation} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <TouchableOpacity onPress={clearManualLocation} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
                     <Ionicons name="close-circle" size={16} color="#6b7280" />
                   </TouchableOpacity>
                 </View>

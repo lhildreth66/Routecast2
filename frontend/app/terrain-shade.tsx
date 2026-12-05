@@ -80,7 +80,7 @@ export default function TerrainShadeScreen() {
               {locationLoading ? 'Getting location...' : `Analyzing: ${latitude}, ${longitude}`}
             </Text>
             {!locationLoading && (
-              <TouchableOpacity onPress={refreshLocation} style={styles.refreshBtn}>
+              <TouchableOpacity onPress={refreshLocation} style={styles.refreshBtn} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel="Refresh location">
                 <Ionicons name="refresh" size={18} color="#fbbf24" />
               </TouchableOpacity>
             )}
