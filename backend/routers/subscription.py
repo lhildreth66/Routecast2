@@ -16,6 +16,8 @@ import hmac
 # STRIPE DISABLED - Google Play submission - do not delete
 # import stripe
 
+STRIPE_BILLING_GONE_DETAIL = "Stripe billing is no longer available. Subscribe through the App Store or Google Play."
+
 from models.user import (
     CreateCheckoutRequest, CheckoutResponse, SubscriptionInfo,
     AppleReceiptVerifyRequest, GoogleReceiptVerifyRequest, ReceiptVerifyResponse,
@@ -91,6 +93,8 @@ async def create_checkout_session(
     Uses STRIPE_PRICE_MONTHLY / STRIPE_PRICE_YEARLY from environment so that
     the correct recurring price is always applied.
     """
+    # Stripe is removed (see the disabled import): fail cleanly instead of a NameError 500.
+    raise HTTPException(status_code=410, detail=STRIPE_BILLING_GONE_DETAIL)
     db = get_db(request)
     user_id = current_user.get("sub")
     email = current_user.get("email")
@@ -677,6 +681,8 @@ async def create_customer_portal_session(
     current_user: dict = Depends(get_current_user)
 ):
     """Create Stripe customer portal session URL for managing subscription."""
+    # Stripe is removed (see the disabled import): fail cleanly instead of a NameError 500.
+    raise HTTPException(status_code=410, detail=STRIPE_BILLING_GONE_DETAIL)
     db = get_db(request)
     user_id = current_user.get("sub")
     email = current_user.get("email")

@@ -24,6 +24,14 @@ if _STRIPE_API_KEY:
     # stripe.api_key = _STRIPE_API_KEY  # STRIPE DISABLED
     pass
 
+# Stripe live checks are OFF regardless of STRIPE_API_KEY. The `stripe` import above is disabled,
+# so with the key set these branches used to raise NameError (500s on /subscription/status) and the
+# "no customer id" guard could revoke a legacy Stripe subscriber's premium without asking Stripe.
+# Legacy Stripe customers keep the entitlement already stored on their user record; Google Play,
+# Apple/RevenueCat and admin grants are unaffected. Re-enabling needs `import stripe` AND an
+# explicit decision, because live checks can revoke access.
+_STRIPE_LIVE_CHECKS_ENABLED = False
+
 # How often to re-verify subscription status against Stripe (seconds).
 # Set to 0 to disable live checks entirely.
 STRIPE_CHECK_TTL_SECONDS = int(os.environ.get('STRIPE_CHECK_TTL_SECONDS', '300'))  # 5 min default
@@ -230,7 +238,7 @@ async def check_subscription_status(db: AsyncIOMotorDatabase, user_id: str) -> d
     # This is the exact failure mode when a Stripe subscription is fully deleted
     # and no webhook updated the DB (or was never linked at all).  We must not
     # trust DB optimism when we can ask Stripe directly.
-    if is_db_premium and provider == "stripe" and not stripe_sub_id and _STRIPE_API_KEY:
+    if _STRIPE_LIVE_CHECKS_ENABLED and is_db_premium and provider == "stripe" and not stripe_sub_id and _STRIPE_API_KEY:
         # Try to find any live subscription for this customer in Stripe.
         found_sub_id: Optional[str] = None
         if stripe_customer_id:
@@ -265,7 +273,7 @@ async def check_subscription_status(db: AsyncIOMotorDatabase, user_id: str) -> d
                 "status": "inactive", "is_premium": False, "plan": "free",
                 "provider": provider, "expiration": None,
             }
-    if stripe_sub_id and _STRIPE_API_KEY and STRIPE_CHECK_TTL_SECONDS > 0:
+    if _STRIPE_LIVE_CHECKS_ENABLED and stripe_sub_id and _STRIPE_API_KEY and STRIPE_CHECK_TTL_SECONDS > 0:
         verified_at = user.get("stripe_status_verified_at")
         if isinstance(verified_at, datetime) and verified_at.tzinfo is None:
             verified_at = verified_at.replace(tzinfo=timezone.utc)
