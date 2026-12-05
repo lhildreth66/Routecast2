@@ -30,6 +30,8 @@ import { getSubscriptionView } from './utils/subscriptionDisplay';
 import { featuresForUser } from './utils/premiumFeatures';
 import { InfoRow } from './components/InfoRow';
 import { isGooglePlaySubscriber, openGooglePlayManageSubscriptions } from './utils/googlePlayManage';
+import { canSwitchToAnnualOnAndroid, switchToAnnualOnAndroid } from './utils/androidPlanSwitch';
+import { useAndroidPlans } from './hooks/useAndroidPlans';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -116,6 +118,45 @@ export default function AccountScreen() {
 
   // Android / Google Play: subscriptions are managed in the Play Store, never through RevenueCat.
   const isGoogleSubscriber = isGooglePlaySubscriber(user, Platform.OS);
+  // Monthly -> Annual on Google Play, using the existing subscription product and base plans.
+  const canSwitchAndroid = canSwitchToAnnualOnAndroid(user, Platform.OS);
+  const androidPlans = useAndroidPlans(canSwitchAndroid);
+
+  const performSwitchToAnnualAndroid = async () => {
+    if (actionInFlight.current || !accessToken) return;
+    actionInFlight.current = true;
+    setSwitching(true);
+    setSubscriptionNotice('');
+    try {
+      // Required lazily so iOS and web never load the Play-specific module.
+      const { createPlaySwitchDeps } = require('./utils/androidPlanSwitchPlay');
+      const outcome = await switchToAnnualOnAndroid(createPlaySwitchDeps(accessToken));
+      try { await refreshUser(); } catch { /* non-fatal */ }
+      if (outcome.status === 'ok') {
+        setSubscriptionNotice('You are now on the Annual plan. Google Play applied the unused time on your monthly plan.');
+      } else if (outcome.status === 'pending') {
+        setSubscriptionNotice(outcome.message);
+      } else if (outcome.status === 'unavailable' || outcome.status === 'error') {
+        notify('Switch to Annual', outcome.message);
+      }
+      // 'cancelled': the customer dismissed Google Play's sheet; nothing changed.
+    } finally {
+      actionInFlight.current = false;
+      setSwitching(false);
+    }
+  };
+
+  const handleSwitchToAnnualAndroid = () => {
+    if (actionInFlight.current || !androidPlans.annual) return;
+    Alert.alert(
+      'Switch to Annual',
+      `Switch from Monthly to Annual (${androidPlans.annual.price}/year)? Google Play replaces your monthly plan in place and applies the unused time on it to the annual plan, so you are never charged for both. Google Play will show the exact amount before you confirm.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', onPress: performSwitchToAnnualAndroid },
+      ],
+    );
+  };
   const handleManageGoogleSubscription = async () => {
     if (!(await openGooglePlayManageSubscriptions())) {
       notify('Manage Subscription', 'Open the Google Play Store > Profile > Payments & subscriptions to manage RouteCast.');
@@ -697,6 +738,26 @@ export default function AccountScreen() {
                 </TouchableOpacity>
               </>
             )}
+            {canSwitchAndroid && !!androidPlans.annual && (
+              <TouchableOpacity
+                style={[styles.upgradeButton, switching && styles.buttonDisabled]}
+                onPress={handleSwitchToAnnualAndroid}
+                disabled={switching}
+                data-testid="switch-to-annual-android-btn"
+              >
+                {switching ? (
+                  <ActivityIndicator color="#1a1a1a" size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="swap-horizontal" size={20} color="#1a1a1a" />
+                    <Text style={styles.upgradeButtonText}>
+                      Switch to Annual{androidPlans.savingsPercent ? ` · Save ~${androidPlans.savingsPercent}%` : ''}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
+
             {isGoogleSubscriber && (
               <TouchableOpacity
                 style={styles.manageButton}
