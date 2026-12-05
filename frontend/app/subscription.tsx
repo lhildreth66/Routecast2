@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as IAP from 'expo-iap';
 import { useAuth } from '../contexts/AuthContext';
 import { useBilling } from './hooks/useBilling';
-import { isRevenueCatIosEnabled, syncRevenueCatWithBackend } from './utils/revenuecat';
+import { syncRevenueCatWithBackend, usesRevenueCatBilling } from './utils/revenuecat';
 import { buildUrl } from './apiConfig';
 import { runPostPurchaseFlow } from './utils/postPurchaseFlow';
 import { savePendingPurchase } from './utils/pendingPurchase';
@@ -211,52 +211,14 @@ export default function SubscriptionScreen() {
     if (!accessToken) {
       throw new Error('Sign in is required before starting a trial/subscription.');
     }
-    if (isRevenueCatIosEnabled()) {
-      await syncRevenueCatWithBackend(accessToken);
-      return;
-    }
-    const response = await fetch(buildUrl('subscription/verify/apple'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        receipt_data: payload.receiptData ?? '',
-        product_id: payload.productId,
-      }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(body?.detail || 'App Store verification failed');
-    }
-    if (!body?.valid) {
-      throw new Error(body?.message || 'App Store entitlement is not active.');
-    }
+    await syncRevenueCatWithBackend(accessToken);
   };
 
   const verifyAllActiveApplePurchases = async () => {
     if (!accessToken) {
       throw new Error('Sign in is required to restore purchases.');
     }
-    if (isRevenueCatIosEnabled()) {
-      await syncRevenueCatWithBackend(accessToken);
-      return;
-    }
-    const active = await IAP.getAvailablePurchases();
-    const iosSkus = ['routecast_monthly', 'routecast_annual'];
-    const candidates = (active ?? []).filter((p: any) => {
-      const pid = p.productId ?? p.sku ?? p.id;
-      return iosSkus.includes(pid);
-    });
-    if (!candidates.length) {
-      throw new Error('No active App Store purchases found to restore.');
-    }
-    for (const p of candidates) {
-      const jws = (p as any)?.purchaseToken ?? '';
-      const pid = (p as any)?.productId ?? (p as any)?.sku ?? (p as any)?.id ?? '';
-      await verifyApplePurchase({ receiptData: jws, productId: pid });
-    }
+    await syncRevenueCatWithBackend(accessToken);
   };
 
   // ── Google verification ──────────────────────────────────────────────────
@@ -323,14 +285,14 @@ export default function SubscriptionScreen() {
 
   // ── iOS purchase handler ─────────────────────────────────────────────────
   const handleIosPurchase = async (sku: string) => {
-    if (isRevenueCatIosEnabled() && !accessToken) {
+    if (usesRevenueCatBilling() && !accessToken) {
       // RevenueCat identifies the customer by account id, so sign in first.
       router.replace('/login');
       return;
     }
     const receipt = await billing.purchase(sku);
     // RevenueCat: a null receipt means cancelled or failed (billing.error is set); never fall back to restore.
-    if (isRevenueCatIosEnabled() && !receipt) return;
+    if (usesRevenueCatBilling() && !receipt) return;
     if (!accessToken) {
       await savePendingPurchase(receipt);
       router.replace('/login');

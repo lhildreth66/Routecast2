@@ -28,6 +28,17 @@ describe('RevenueCat iOS wrapper', () => {
     expect(load('android').isRevenueCatIosEnabled()).toBe(false);
   });
 
+  it('routes all iOS billing through RevenueCat and refuses to start without a valid SDK key', async () => {
+    expect(load().usesRevenueCatBilling()).toBe(true);
+    expect(load('android').usesRevenueCatBilling()).toBe(false);
+    for (const key of [undefined, '', 'test_abc']) {
+      if (key === undefined) delete process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
+      else process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY = key;
+      await expect(load().loadRevenueCatProducts('user-1')).rejects.toThrow('not configured');
+    }
+    expect(mockPurchases.configure).not.toHaveBeenCalled();
+  });
+
   it('configures with the account id, then logs in on user change, and maps the default offering', async () => {
     process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY = 'appl_test';
     mockPurchases.getOfferings.mockResolvedValue({

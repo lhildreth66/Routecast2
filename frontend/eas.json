@@ -5,6 +5,7 @@
   },
   "build": {
     "production": {
+      "environment": "production",
       "node": "20.19.0",
       "android": {
         "autoIncrement": false
