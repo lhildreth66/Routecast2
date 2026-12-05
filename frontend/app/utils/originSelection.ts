@@ -40,3 +40,50 @@ export function applyCurrentLocationSentinel<T extends { origin?: string }>(
   if (!originIsCurrentLocation) return routeData;
   return { ...routeData, origin: 'Current Location' };
 }
+
+// ── Destination: "Use My Current Location" ─────────────────────────────────────────────────
+// Unlike an origin (where Maps can read live GPS itself), a destination must stay a concrete
+// coordinate pair for routing AND for the Maps handoff, so only its display label is friendly.
+
+/** Label shown instead of raw coordinates when the destination was picked with current location. */
+export const CURRENT_LOCATION_LABEL = 'Current Location';
+
+/** The string sent to the backend/Maps for a destination: real GPS coordinates when picked from GPS. */
+export function buildRoutingDestination(
+  destination: string,
+  destinationIsCurrentLocation: boolean,
+  destinationCoords: OriginCoords | null
+): string {
+  if (destinationIsCurrentLocation && destinationCoords) {
+    return `${destinationCoords.lat},${destinationCoords.lon}`;
+  }
+  return destination.trim();
+}
+
+export function hasUsableDestination(
+  destination: string,
+  destinationIsCurrentLocation: boolean,
+  destinationCoords: OriginCoords | null
+): boolean {
+  if (destinationIsCurrentLocation) return !!destinationCoords;
+  return destination.trim().length > 0;
+}
+
+/** Keeps `destination` as coordinates (needed for navigation) and records a friendly display label. */
+export function applyDestinationLabel<T extends { destination?: string; destination_label?: string }>(
+  routeData: T,
+  destinationIsCurrentLocation: boolean
+): T {
+  if (!destinationIsCurrentLocation) return routeData;
+  return { ...routeData, destination_label: CURRENT_LOCATION_LABEL };
+}
+
+/** What to show/speak/share for a trip's destination. */
+export function displayDestination(routeData: { destination?: string; destination_label?: string } | null | undefined): string {
+  return routeData?.destination_label || routeData?.destination || '';
+}
+
+/** A trip cannot start and end at "the device's current location" — that is not a route. */
+export function bothEndsAreCurrentLocation(originIsCurrentLocation: boolean, destinationIsCurrentLocation: boolean): boolean {
+  return originIsCurrentLocation && destinationIsCurrentLocation;
+}

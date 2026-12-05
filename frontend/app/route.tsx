@@ -26,16 +26,12 @@ import { resolveRoutePointCondition } from './utils/routeCondition';
 import { footerBottomPadding, headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { InsetHeader, ModalSafeArea } from './components/SafeAreaHeader';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
+import { resolveNavigationUrl } from './utils/navigationHandoff';
+import { displayDestination } from './utils/originSelection';
 import {
   buildRouteOptions,
-  buildNavigationWaypoints,
-  buildGoogleMapsDirectionsUrl,
-  buildNativeNavigationIntent,
-  getMapsAvoidParam,
-  isCurrentLocationOrigin,
   getRecommendedOption,
   getNavigationButtonLabel,
-  decodePolyline,
   RouteOption,
   RouteGeometryOption,
   WeatherRerouteAssessment,
@@ -163,6 +159,8 @@ interface RouteData {
   reroute_reason: string | null;
   trucker_warnings: string[];
   ai_summary: string | null;
+  // Friendly label when the destination was chosen with "Use My Current Location" (destination itself stays coordinates).
+  destination_label?: string;
   // Smart Weather Rerouting Phase 0/1 (Android Compare Routes feature) — additive/optional.
   route_geometry?: string;
   route_alternatives?: RouteGeometryOption[];
@@ -213,12 +211,12 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
     : '';
 
-  // Android-only: RainViewer's radar backend has no real tile data past
+  // RainViewer's radar backend (all platforms) has no real tile data past
   // native zoom 7 (map zoom 8, given zoomOffset -1) — requesting further
   // returns a "Zoom Level Not Supported" placeholder. maxNativeZoom tells
   // Leaflet to stop fetching past that point and upscale the last valid,
   // correctly-georeferenced tile instead (no shift in storm location).
-  const radarMaxNativeZoom = Platform.OS === 'android' ? 8 : undefined;
+  const radarMaxNativeZoom = 8;
 
   return `
     <!DOCTYPE html>
@@ -409,7 +407,7 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
               var latest = frames[frames.length - 1];
               radarLayer = L.tileLayer(
                 'https://tilecache.rainviewer.com' + latest.path + '/512/{z}/{x}/{y}/2/1_1.png',
-                { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: ${radarMaxNativeZoom === undefined ? 'undefined' : radarMaxNativeZoom} }
+                { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: ${radarMaxNativeZoom} }
               );
               if (showRadar) radarLayer.addTo(map);
             }
@@ -570,7 +568,7 @@ export default function RouteScreen() {
     setIsSpeaking(true);
     
     const parts: string[] = [];
-    parts.push(`Route from ${routeData.origin} to ${routeData.destination}.`);
+    parts.push(`Route from ${routeData.origin} to ${displayDestination(routeData)}.`);
     
     if (routeData.total_distance_miles) {
       parts.push(`Total distance: ${Math.round(routeData.total_distance_miles)} miles.`);
@@ -610,78 +608,27 @@ export default function RouteScreen() {
     });
   };
 
-  const openInMaps = () => {
+  // All maps handoffs go through resolveNavigationUrl (unit-tested): required stops are never
+  // dropped, a manual origin is never replaced by GPS, and iOS keeps Apple Maps for the primary
+  // route while a non-primary recommended route opens Google Maps with its shaping waypoints.
+  const openInMapsForRoute = (option?: RouteOption | null) => {
     if (!routeData) return;
-    // Android: the web Directions URL (origin=...&destination=...) is Google's documented
-    // trip-PREVIEW mechanism — it never auto-launches live navigation, regardless of whether
-    // origin is set or omitted. The native `google.navigation:q=` intent is the only mechanism
-    // that launches LIVE navigation, but it has no origin param at all (always starts from the
-    // device's real GPS position), so it is only ever correct when the user's chosen origin IS
-    // the device's current location — using it for any manually entered address would silently
-    // discard that origin, which is the exact bug fixed in a8c92beb.
-    if (Platform.OS === 'android') {
-      if (isCurrentLocationOrigin(routeData.origin)) {
-        Linking.openURL(buildNativeNavigationIntent(routeData.destination));
-        return;
-      }
-      const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
-      Linking.openURL(buildGoogleMapsDirectionsUrl(routeData.origin, routeData.destination, requiredStops));
-      return;
-    }
-    const url = Platform.select({
-      ios: `maps://app?saddr=${encodeURIComponent(routeData.origin)}&daddr=${encodeURIComponent(routeData.destination)}`,
-      default: `https://www.google.com/maps/dir/${encodeURIComponent(routeData.origin)}/${encodeURIComponent(routeData.destination)}`,
-    });
-    Linking.openURL(url);
-  };
-
-  // Compare Routes navigation handoff for a NON-primary route (Android only). The primary
-  // route's own "Start Navigation" behavior above is unchanged. Required user-entered stops
-  // are always included and never displaced by the auto-generated shaping waypoints; Google
-  // Maps still computes its own path through them — this biases it toward the selected road,
-  // it does not guarantee exact route preservation.
-  //
-  // An alternate generated by explicitly avoiding tolls/highways gets the avoid preference
-  // applied on top of whichever dispatch mechanism openInMaps() itself would use (native LIVE
-  // intent for a Current Location origin, explicit-origin web Directions URL/Preview for any
-  // manually entered address) — see openInMaps()'s own comment for why both exist. This is
-  // still NOT a guarantee of the exact RouteCast route — Google Maps can still choose a
-  // different specific road even while honoring the avoid preference, which is why the
-  // disclaimer below is shown unconditionally for every non-primary selection, regardless of
-  // generation method.
-  const openInMapsForRoute = (option: RouteOption) => {
-    if (!routeData) return;
-    if (option.index === 0) {
-      openInMaps();
-      return;
-    }
     const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
-    const avoidParam = getMapsAvoidParam(option.generationMethod);
-    if (Platform.OS === 'android' && avoidParam) {
-      if (isCurrentLocationOrigin(routeData.origin)) {
-        Linking.openURL(buildNativeNavigationIntent(routeData.destination, avoidParam));
-        return;
-      }
-      Linking.openURL(buildGoogleMapsDirectionsUrl(routeData.origin, routeData.destination, requiredStops, [avoidParam]));
-      return;
-    }
-    // Generic (non-avoid) alternates are only ever waypoint-biased — there is no native
-    // live-navigation intent that accepts waypoints, so a Current Location origin here still
-    // falls back to the Preview-mode Directions URL (origin omitted, same as a true GPS start)
-    // rather than losing the route-shaping waypoints entirely.
-    const origin = isCurrentLocationOrigin(routeData.origin) ? null : routeData.origin;
-    const coords = decodePolyline(option.routeGeometry);
-    const waypoints = buildNavigationWaypoints(requiredStops, coords);
-    const url = buildGoogleMapsDirectionsUrl(origin, routeData.destination, waypoints);
-    Linking.openURL(url);
+    Linking.openURL(
+      resolveNavigationUrl(
+        Platform.OS,
+        { origin: routeData.origin, destination: routeData.destination, requiredStops },
+        option,
+      ),
+    );
   };
-
+  const openInMaps = () => openInMapsForRoute(null);
 
   const shareRoute = async () => {
     if (!routeData) return;
     
     let message = `🚗 ROUTECAST ROAD CONDITIONS\n\n`;
-    message += `📍 ${routeData.origin} → ${routeData.destination}\n`;
+    message += `📍 ${routeData.origin} → ${displayDestination(routeData)}\n`;
     message += `📏 ${routeData.total_distance_miles} mi | ⏱ ${routeData.total_duration_minutes ? formatDuration(routeData.total_duration_minutes) : 'N/A'}\n\n`;
     
     if (routeData.safety_score) {
@@ -774,25 +721,33 @@ export default function RouteScreen() {
           every alternative internally, but this view (like the default results screen) never
           displays them — it exists purely so the driver can see the recommended path, start/
           end points, and relevant weather-warning areas on a map. */}
-      {Platform.OS === 'android' && showCompareRoutes && recommendedOption && (
-        <Modal transparent animationType="slide">
+      {Platform.OS !== 'web' && showCompareRoutes && recommendedOption && (
+        <Modal transparent animationType="slide" onRequestClose={() => setShowCompareRoutes(false)}>
+          <ModalSafeArea>
           <View style={styles.radarModalOverlay}>
             <View style={styles.radarModalContent}>
-              <View style={styles.radarHeader}>
+              <InsetHeader style={styles.radarHeader} iosGap={8}>
                 <View style={styles.radarHeaderLeft}>
                   <Ionicons name="map-outline" size={24} color="#60a5fa" />
                   <Text style={styles.radarTitle}>Recommended Route Map</Text>
                 </View>
-                <TouchableOpacity onPress={() => setShowCompareRoutes(false)}>
+                <TouchableOpacity
+                  onPress={() => setShowCompareRoutes(false)}
+                  style={styles.radarCloseBtn}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close route map"
+                >
                   <Ionicons name="close" size={28} color="#fff" />
                 </TouchableOpacity>
-              </View>
+              </InsetHeader>
 
               <View style={styles.compareMapWrapFull}>
                 <RecommendedRouteMap route={recommendedOption} />
               </View>
             </View>
           </View>
+          </ModalSafeArea>
         </Modal>
       )}
 
@@ -851,10 +806,13 @@ export default function RouteScreen() {
         </Modal>
       )}
 
-      {/* Reroute Warning — iOS only. On Android this is superseded by the Recommended Route
-          section above, which covers both the "safer alternate found" and "no safer
-          alternate" cases with a route-specific Navigate action; iOS is unchanged. */}
-      {Platform.OS !== 'android' && routeData.reroute_recommended && (
+      {/* Reroute Warning — web, and iOS only when the Recommended Route section is not already
+          presenting a different route. On Android it is always superseded by that section, which
+          covers both the "safer alternate found" and "no safer alternate" cases with a
+          route-specific Navigate action. */}
+      {Platform.OS !== 'android' &&
+        routeData.reroute_recommended &&
+        !(Platform.OS === 'ios' && recommendedOption && recommendedOption.index !== 0) && (
         <TouchableOpacity style={styles.rerouteWarning} onPress={openInMaps}>
           <View style={styles.rerouteIcon}>
             <Ionicons name="warning" size={24} color="#fff" />
@@ -970,7 +928,7 @@ export default function RouteScreen() {
             Map" below shows ONLY this same route on a map, never the other internally-
             calculated alternatives. Lives inside this ScrollView so it can never push
             tabs/content off-screen. */}
-        {Platform.OS === 'android' && recommendedOption && (
+        {Platform.OS !== 'web' && recommendedOption && (
           <RecommendedRouteSection
             recommended={recommendedOption}
             weatherReroute={routeData.weather_reroute}
@@ -1135,7 +1093,7 @@ export default function RouteScreen() {
           <View style={styles.directionsTab}>
             <TouchableOpacity
               style={styles.openMapsBtn}
-              onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
+              onPress={() => openInMapsForRoute(Platform.OS !== 'web' ? recommendedOption : null)}
             >
               <Ionicons name="navigate" size={20} color="#fff" />
               <Text style={styles.openMapsText}>Open in Maps App</Text>
@@ -1192,7 +1150,7 @@ export default function RouteScreen() {
           the old multi-route map/pill-selection interface was removed, so this can never
           diverge from what the Recommended Route card/map show). iOS keeps the original,
           unchanged "Start Navigation" behavior for the primary route. */}
-      {Platform.OS === 'android' && recommendedOption && recommendedOption.index !== 0 && (
+      {Platform.OS !== 'web' && recommendedOption && recommendedOption.index !== 0 && (
         <Text style={styles.compareCaveatText}>
           Google Maps will calculate its own path to this destination — even with a route-avoidance preference applied, it may not exactly match the route shown here.
         </Text>
@@ -1217,11 +1175,11 @@ export default function RouteScreen() {
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.navBtn}
-          onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
+          onPress={() => openInMapsForRoute(Platform.OS !== 'web' ? recommendedOption : null)}
         >
           <Ionicons name="navigate" size={24} color="#fff" />
           <Text style={styles.navText}>
-            {Platform.OS === 'android' && recommendedOption
+            {Platform.OS !== 'web' && recommendedOption
               ? getNavigationButtonLabel(recommendedOption, routeOptions, recommendedOption)
               : 'Start Navigation'}
           </Text>

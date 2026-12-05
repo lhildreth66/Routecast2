@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { headerTopPadding } from './utils/safeArea';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
+import { displayDestination } from './utils/originSelection';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import { router } from 'expo-router';
 
@@ -26,7 +27,7 @@ export default function TruckerAlertsScreen() {
     return (
       <View style={styles.container}>
         <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
-          <TouchableOpacity onPress={goHome}>
+          <TouchableOpacity onPress={goHome} hitSlop={TOUCH_SLOP} style={{ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>🚛 Trucker Alerts</Text>
@@ -46,7 +47,7 @@ export default function TruckerAlertsScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
-        <TouchableOpacity onPress={goHome}>
+        <TouchableOpacity onPress={goHome} hitSlop={TOUCH_SLOP} style={{ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>🚛 Trucker Alerts</Text>
@@ -56,7 +57,7 @@ export default function TruckerAlertsScreen() {
       {/* Route Info */}
       <View style={styles.routeInfo}>
         <Text style={styles.routeText}>
-          {routeData.origin} → {routeData.destination}
+          {routeData.origin} → {displayDestination(routeData)}
         </Text>
       </View>
 

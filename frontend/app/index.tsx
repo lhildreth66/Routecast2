@@ -54,7 +54,15 @@ import { registerWebPush, deleteWebPushSubscription } from '../lib/webPush';
 import Constants from 'expo-constants';
 import { MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { InsetHeader, ModalSafeArea } from './components/SafeAreaHeader';
-import { buildRoutingOrigin, hasUsableOrigin, applyCurrentLocationSentinel } from './utils/originSelection';
+import {
+  applyCurrentLocationSentinel,
+  applyDestinationLabel,
+  bothEndsAreCurrentLocation,
+  buildRoutingDestination,
+  buildRoutingOrigin,
+  hasUsableDestination,
+  hasUsableOrigin,
+} from './utils/originSelection';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -145,6 +153,11 @@ export default function HomeScreen() {
   const [originIsCurrentLocation, setOriginIsCurrentLocation] = useState(false);
   const [originCoords, setOriginCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [originLocationLoading, setOriginLocationLoading] = useState(false);
+  // Same pattern for the destination: `destination` shows "Current Location", routing and the
+  // Maps handoff use the captured coordinates.
+  const [destinationIsCurrentLocation, setDestinationIsCurrentLocation] = useState(false);
+  const [destinationCoords, setDestinationCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [destinationLocationLoading, setDestinationLocationLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [alertsEnabled, setAlertsEnabled] = useState(false);
@@ -465,40 +478,74 @@ export default function HomeScreen() {
     }, 300);
   };
 
-  // Android-only: requests location permission (if needed) and uses the device's real GPS
-  // coordinates as the origin, while keeping "Current Location" as the visible origin text —
-  // the same existing expo-location pattern used by free-camping.tsx/connectivity.tsx/etc.
-  const useCurrentLocationForOrigin = async () => {
-    setOriginLocationLoading(true);
+  // Requests location permission (if needed) and reads the device's real GPS position — the same
+  // expo-location pattern used by free-camping.tsx/connectivity.tsx/etc. Returns null (after
+  // telling the user why) when permission is denied or no fix is available.
+  const readCurrentCoords = async (fieldName: 'starting' | 'destination'): Promise<{ lat: number; lon: number } | null> => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         Alert.alert(
           'Location Permission Required',
-          'Enable location permissions in your device settings to use your current location, or enter a starting address manually.',
+          `Enable location permissions in your device settings to use your current location, or enter a ${fieldName} address manually.`,
           [{ text: 'OK' }]
         );
-        return;
+        return null;
       }
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      setOriginCoords({ lat: location.coords.latitude, lon: location.coords.longitude });
+      return { lat: location.coords.latitude, lon: location.coords.longitude };
+    } catch (err: any) {
+      Alert.alert(
+        'Location Error',
+        err.message || `Unable to get your current location. Make sure GPS/location services are enabled, or enter a ${fieldName} address manually.`,
+        [{ text: 'OK' }]
+      );
+      return null;
+    }
+  };
+
+  const useCurrentLocationForOrigin = async () => {
+    setOriginLocationLoading(true);
+    try {
+      const coords = await readCurrentCoords('starting');
+      if (!coords) return;
+      setOriginCoords(coords);
       setOriginIsCurrentLocation(true);
       setOrigin('Current Location');
       setOriginSuggestions([]);
       setShowOriginSuggestions(false);
-    } catch (err: any) {
-      Alert.alert(
-        'Location Error',
-        err.message || 'Unable to get your current location. Make sure GPS/location services are enabled, or enter a starting address manually.',
-        [{ text: 'OK' }]
-      );
+      // A trip cannot start and end at the device location; the newest pick wins.
+      setDestinationIsCurrentLocation(false);
+      setDestinationCoords(null);
+      if (destinationIsCurrentLocation) setDestination('');
     } finally {
       setOriginLocationLoading(false);
     }
   };
 
+  const useCurrentLocationForDestination = async () => {
+    setDestinationLocationLoading(true);
+    try {
+      const coords = await readCurrentCoords('destination');
+      if (!coords) return;
+      setDestinationCoords(coords);
+      setDestinationIsCurrentLocation(true);
+      setDestination('Current Location');
+      setDestSuggestions([]);
+      setShowDestSuggestions(false);
+      setOriginIsCurrentLocation(false);
+      setOriginCoords(null);
+      if (originIsCurrentLocation) setOrigin('');
+    } finally {
+      setDestinationLocationLoading(false);
+    }
+  };
+
   const handleDestinationChange = (text: string) => {
     setDestination(text);
+    // Manual typing always overrides a prior "Use My Current Location" destination.
+    setDestinationIsCurrentLocation(false);
+    setDestinationCoords(null);
     
     // Debounce autocomplete
     if (destDebounceRef.current) {
@@ -519,6 +566,8 @@ export default function HomeScreen() {
 
   const selectDestSuggestion = (suggestion: AutocompleteSuggestion) => {
     setDestination(suggestion.place_name);
+    setDestinationIsCurrentLocation(false);
+    setDestinationCoords(null);
     setShowDestSuggestions(false);
     setDestSuggestions([]);
   };
@@ -629,6 +678,14 @@ export default function HomeScreen() {
       setError('Current location is not available. Try "Use My Current Location" again, or enter a starting address.');
       return;
     }
+    if (!hasUsableDestination(destination, destinationIsCurrentLocation, destinationCoords)) {
+      setError('Current location is not available. Try "Use My Current Location" again, or enter a destination.');
+      return;
+    }
+    if (bothEndsAreCurrentLocation(originIsCurrentLocation, destinationIsCurrentLocation)) {
+      setError('Origin and destination can\'t both be your current location.');
+      return;
+    }
 
     Keyboard.dismiss();
     setLoading(true);
@@ -641,7 +698,7 @@ export default function HomeScreen() {
       const requestOrigin = buildRoutingOrigin(origin, originIsCurrentLocation, originCoords);
       const requestData: any = {
         origin: requestOrigin,
-        destination: destination.trim(),
+        destination: buildRoutingDestination(destination, destinationIsCurrentLocation, destinationCoords),
         stops: stops,
         vehicle_type: vehicleType,
         trucker_mode: truckerMode,
@@ -676,6 +733,8 @@ export default function HomeScreen() {
       // was given for routing, so the Current-Location navigation handoff (route.tsx's
       // isCurrentLocationOrigin, added in 976a3af6) needs this literal sentinel, not lat/lng.
       routeData = applyCurrentLocationSentinel(routeData, originIsCurrentLocation);
+      // Destination stays coordinates (for navigation); only its display label is friendly.
+      routeData = applyDestinationLabel(routeData, destinationIsCurrentLocation);
 
       // Follow-up call: fetch NWS hazard alerts (deferred from the main route call)
       const routeId = routeData?.id;
@@ -730,7 +789,7 @@ export default function HomeScreen() {
       // Save to local recents (ensures list updates even if backend history is unavailable).
       // Current Location trips are never saved here — re-selecting a stale "Current Location"
       // recent later wouldn't have fresh coordinates to actually route from.
-      if (!originIsCurrentLocation) {
+      if (!originIsCurrentLocation && !destinationIsCurrentLocation) {
         await saveToLocalRecents(origin.trim(), destination.trim(), stops);
       }
 
@@ -750,6 +809,12 @@ export default function HomeScreen() {
   };
 
   const handleRecentRoute = (route: SavedRoute) => {
+    // A saved address replaces any prior "Use My Current Location" pick; leaving the flag/coords
+    // set would route from stale GPS while the field shows the saved address.
+    setOriginIsCurrentLocation(false);
+    setOriginCoords(null);
+    setDestinationIsCurrentLocation(false);
+    setDestinationCoords(null);
     setOrigin(route.origin);
     setDestination(route.destination);
     if (route.stops) {
@@ -762,8 +827,8 @@ export default function HomeScreen() {
       setError('Enter a route first to save as favorite');
       return;
     }
-    if (originIsCurrentLocation) {
-      setError('Current Location trips can\'t be saved as a favorite \u2014 enter a starting address instead.');
+    if (originIsCurrentLocation || destinationIsCurrentLocation) {
+      setError('Current Location trips can\'t be saved as a favorite \u2014 enter an address instead.');
       return;
     }
     const newFav: SavedRoute = {
@@ -831,10 +896,13 @@ export default function HomeScreen() {
     const temp = origin;
     setOrigin(destination);
     setDestination(temp);
-    // After a swap, "Current Location" would be the old destination text, not a real
-    // Current-Location selection \u2014 never carry that flag/coords across a swap.
-    setOriginIsCurrentLocation(false);
-    setOriginCoords(null);
+    // A Current Location pick travels with its coordinates to the other field.
+    const wasOriginCurrent = originIsCurrentLocation;
+    const originPos = originCoords;
+    setOriginIsCurrentLocation(destinationIsCurrentLocation);
+    setOriginCoords(destinationCoords);
+    setDestinationIsCurrentLocation(wasOriginCurrent);
+    setDestinationCoords(originPos);
   };
 
   const stopTypeIcons: Record<string, string> = {
@@ -864,12 +932,12 @@ export default function HomeScreen() {
       ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
       : '';
 
-    // Android-only: RainViewer's radar backend has no real tile data past
+    // RainViewer's radar backend (all platforms) has no real tile data past
     // native zoom 7 (map zoom 8, given zoomOffset -1) — requesting further
     // returns a "Zoom Level Not Supported" placeholder. maxNativeZoom tells
     // Leaflet to stop fetching past that point and upscale the last valid,
     // correctly-georeferenced tile instead (no shift in storm location).
-    const radarMaxNativeZoom = Platform.OS === 'android' ? 8 : undefined;
+    const radarMaxNativeZoom = 8;
 
     return `
       <!DOCTYPE html>
@@ -1050,7 +1118,7 @@ export default function HomeScreen() {
                 var latest = frames[frames.length - 1];
                 radarLayer = L.tileLayer(
                   'https://tilecache.rainviewer.com' + latest.path + '/512/{z}/{x}/{y}/2/1_1.png',
-                  { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: ${radarMaxNativeZoom === undefined ? 'undefined' : radarMaxNativeZoom} }
+                  { opacity: 0.5, zIndex: 50, tileSize: 512, zoomOffset: -1, maxNativeZoom: ${radarMaxNativeZoom} }
                 );
                 if (showRadar) radarLayer.addTo(map);
               }
@@ -1163,26 +1231,27 @@ export default function HomeScreen() {
                     </TouchableOpacity>
                   )}
                 </View>
-                {/* Use My Current Location — Android only. Requests location permission, obtains
-                    real GPS coordinates via expo-location, and sets "Current Location" as the
-                    visible origin text so the live-navigation handoff (976a3af6) can recognize it. */}
-                {Platform.OS === 'android' && (
-                  <TouchableOpacity
-                    style={styles.useCurrentLocationBtn}
-                    onPress={useCurrentLocationForOrigin}
-                    disabled={originLocationLoading}
-                    data-testid="use-current-location-btn"
-                  >
-                    {originLocationLoading ? (
-                      <ActivityIndicator size="small" color="#22c55e" />
-                    ) : (
-                      <Ionicons name={originIsCurrentLocation ? 'checkmark-circle' : 'navigate'} size={16} color="#22c55e" />
-                    )}
-                    <Text style={styles.useCurrentLocationText}>
-                      {originIsCurrentLocation ? 'Using Current Location' : 'Use My Current Location'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
+                {/* Use My Current Location — requests location permission, reads real GPS via
+                    expo-location and shows "Current Location" while routing with the coordinates.
+                    As an origin the Maps handoff recognizes it for live navigation (976a3af6). */}
+                <TouchableOpacity
+                  style={styles.useCurrentLocationBtn}
+                  onPress={useCurrentLocationForOrigin}
+                  disabled={originLocationLoading}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use my current location as the starting point"
+                  data-testid="use-current-location-btn"
+                >
+                  {originLocationLoading ? (
+                    <ActivityIndicator size="small" color="#22c55e" />
+                  ) : (
+                    <Ionicons name={originIsCurrentLocation ? 'checkmark-circle' : 'navigate'} size={16} color="#22c55e" />
+                  )}
+                  <Text style={styles.useCurrentLocationText}>
+                    {originIsCurrentLocation ? 'Using Current Location' : 'Use My Current Location'}
+                  </Text>
+                </TouchableOpacity>
                 {/* Origin Suggestions Dropdown */}
                 {showOriginSuggestions && originSuggestions.length > 0 && (
                   <View style={styles.suggestionsDropdown}>
@@ -1255,7 +1324,7 @@ export default function HomeScreen() {
                   )}
                   {destination.length > 0 && (
                     <TouchableOpacity 
-                      onPress={() => { setDestination(''); setDestSuggestions([]); setShowDestSuggestions(false); }} 
+                      onPress={() => { setDestination(''); setDestinationIsCurrentLocation(false); setDestinationCoords(null); setDestSuggestions([]); setShowDestSuggestions(false); }} 
                       style={styles.clearButton}
                       data-testid="clear-destination-btn"
                     >
@@ -1266,6 +1335,24 @@ export default function HomeScreen() {
                     <Ionicons name="swap-vertical" size={20} color="#60a5fa" />
                   </TouchableOpacity>
                 </View>
+                <TouchableOpacity
+                  style={styles.useCurrentLocationBtn}
+                  onPress={useCurrentLocationForDestination}
+                  disabled={destinationLocationLoading}
+                  hitSlop={TOUCH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use my current location as the destination"
+                  data-testid="use-current-location-destination-btn"
+                >
+                  {destinationLocationLoading ? (
+                    <ActivityIndicator size="small" color="#22c55e" />
+                  ) : (
+                    <Ionicons name={destinationIsCurrentLocation ? 'checkmark-circle' : 'navigate'} size={16} color="#22c55e" />
+                  )}
+                  <Text style={styles.useCurrentLocationText}>
+                    {destinationIsCurrentLocation ? 'Using Current Location' : 'Use My Current Location'}
+                  </Text>
+                </TouchableOpacity>
                 {/* Destination Suggestions Dropdown */}
                 {showDestSuggestions && destSuggestions.length > 0 && (
                   <View style={styles.suggestionsDropdown}>
@@ -1602,9 +1689,9 @@ export default function HomeScreen() {
       )}
 
       {showDatePicker && Platform.OS !== 'android' && (
-        <Modal transparent animationType="slide">
+        <Modal transparent animationType="slide" onRequestClose={() => setShowDatePicker(false)}>
           <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { paddingBottom: Math.max(Platform.OS === 'ios' ? 40 : 20, insets.bottom + 20) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Select Departure Time</Text>
                 <TouchableOpacity onPress={() => setShowDatePicker(false)}>
@@ -1740,9 +1827,9 @@ export default function HomeScreen() {
 
       {/* Add Stop Modal */}
       {showAddStop && (
-        <Modal transparent animationType="slide">
+        <Modal transparent animationType="slide" onRequestClose={() => { setShowAddStop(false); setStopSuggestions([]); setShowStopSuggestions(false); }}>
           <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { paddingBottom: Math.max(Platform.OS === 'ios' ? 40 : 20, insets.bottom + 20) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Add Stop</Text>
                 <TouchableOpacity onPress={() => { setShowAddStop(false); setStopSuggestions([]); setShowStopSuggestions(false); }}>
@@ -1830,9 +1917,9 @@ export default function HomeScreen() {
 
       {/* Vehicle Type Selector Modal */}
       {showVehicleSelector && (
-        <Modal transparent animationType="slide">
+        <Modal transparent animationType="slide" onRequestClose={() => setShowVehicleSelector(false)}>
           <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { paddingBottom: Math.max(Platform.OS === 'ios' ? 40 : 20, insets.bottom + 20) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Select Vehicle Type</Text>
                 <TouchableOpacity onPress={() => setShowVehicleSelector(false)}>

@@ -111,3 +111,44 @@ describe('Scenario 4: both Android navigation buttons recognize a Current Locati
     expect(finalRouteData.origin).toBe('Tampa, FL');
   });
 });
+
+
+import {
+  CURRENT_LOCATION_LABEL,
+  applyDestinationLabel,
+  bothEndsAreCurrentLocation,
+  buildRoutingDestination,
+  displayDestination,
+  hasUsableDestination,
+} from '../app/utils/originSelection';
+
+describe('Use My Current Location as the destination', () => {
+  const coords = { lat: 27.9506, lon: -82.4572 };
+
+  it('routes and navigates to the real GPS coordinates', () => {
+    expect(buildRoutingDestination('Current Location', true, coords)).toBe('27.9506,-82.4572');
+    expect(buildRoutingDestination('  Key West, FL ', false, null)).toBe('Key West, FL');
+  });
+
+  it('is unusable until GPS coordinates actually arrive, but a typed address is always usable', () => {
+    expect(hasUsableDestination('Current Location', true, null)).toBe(false);
+    expect(hasUsableDestination('Current Location', true, coords)).toBe(true);
+    expect(hasUsableDestination('Key West, FL', false, null)).toBe(true);
+    expect(hasUsableDestination('   ', false, null)).toBe(false);
+  });
+
+  it('keeps destination as coordinates for navigation but displays "Current Location"', () => {
+    const data = applyDestinationLabel({ destination: '27.9506,-82.4572' }, true);
+    expect(data.destination).toBe('27.9506,-82.4572');
+    expect(displayDestination(data)).toBe(CURRENT_LOCATION_LABEL);
+    const typed = applyDestinationLabel({ destination: 'Key West, FL' }, false);
+    expect(displayDestination(typed)).toBe('Key West, FL');
+    expect(displayDestination(null)).toBe('');
+  });
+
+  it('rejects a trip whose origin and destination are both the device location', () => {
+    expect(bothEndsAreCurrentLocation(true, true)).toBe(true);
+    expect(bothEndsAreCurrentLocation(true, false)).toBe(false);
+    expect(bothEndsAreCurrentLocation(false, true)).toBe(false);
+  });
+});
