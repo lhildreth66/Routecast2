@@ -27,6 +27,8 @@ import {
   syncRevenueCatWithBackend,
 } from './utils/revenuecat';
 import { getSubscriptionView } from './utils/subscriptionDisplay';
+import { featuresForUser } from './utils/premiumFeatures';
+import { isGooglePlaySubscriber, openGooglePlayManageSubscriptions } from './utils/googlePlayManage';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -110,6 +112,14 @@ export default function AccountScreen() {
   }, [isAppleSubscriber, accessToken]);
 
   const notify = (title: string, message: string) => Alert.alert(title, message);
+
+  // Android / Google Play: subscriptions are managed in the Play Store, never through RevenueCat.
+  const isGoogleSubscriber = isGooglePlaySubscriber(user, Platform.OS);
+  const handleManageGoogleSubscription = async () => {
+    if (!(await openGooglePlayManageSubscriptions())) {
+      notify('Manage Subscription', 'Open the Google Play Store > Profile > Payments & subscriptions to manage RouteCast.');
+    }
+  };
 
   const handleManageSubscription = async () => {
     if (actionInFlight.current) return;
@@ -711,6 +721,16 @@ export default function AccountScreen() {
                 </TouchableOpacity>
               </>
             )}
+            {isGoogleSubscriber && (
+              <TouchableOpacity
+                style={styles.manageButton}
+                onPress={handleManageGoogleSubscription}
+                data-testid="manage-google-subscription-btn"
+              >
+                <Ionicons name="settings-outline" size={20} color="#eab308" />
+                <Text style={styles.manageButtonText}>Manage Subscription</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Account Section */}
@@ -757,14 +777,12 @@ export default function AccountScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>YOUR FEATURES</Text>
             <View style={styles.card}>
-              {user.entitlements.filter(e => e !== 'ai_assistant').map((entitlement, index) => (
-                <React.Fragment key={entitlement}>
+              {featuresForUser(user).map((feature, index) => (
+                <React.Fragment key={feature}>
                   {index > 0 && <View style={styles.cardDivider} />}
                   <View style={styles.entitlementRow}>
                     <Ionicons name="checkmark-circle" size={20} color="#22c55e" />
-                    <Text style={styles.entitlementText}>
-                      {entitlement.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-                    </Text>
+                    <Text style={styles.entitlementText}>{feature}</Text>
                   </View>
                 </React.Fragment>
               ))}
@@ -772,7 +790,7 @@ export default function AccountScreen() {
           </View>
 
           {/* Error Message */}
-          {error && (
+          {!!error && (
             <View style={styles.errorContainer}>
               <Ionicons name="alert-circle" size={18} color="#ef4444" />
               <Text style={styles.errorText}>{error}</Text>

@@ -16,6 +16,8 @@ import * as IAP from 'expo-iap';
 import { useAuth } from '../contexts/AuthContext';
 import { useBilling } from './hooks/useBilling';
 import { syncRevenueCatWithBackend, usesRevenueCatBilling } from './utils/revenuecat';
+import { PREMIUM_FEATURES } from './utils/premiumFeatures';
+import { getSubscriptionView } from './utils/subscriptionDisplay';
 import { buildUrl } from './apiConfig';
 import { runPostPurchaseFlow } from './utils/postPurchaseFlow';
 import { savePendingPurchase } from './utils/pendingPurchase';
@@ -167,7 +169,7 @@ export default function SubscriptionScreen() {
     ? (selectedPlan === 'monthly'
         ? `7-day free trial · then ${iosMonthlyOffer.price ?? '—'}/month · Cancel anytime`
         : `7-day free trial · then ${iosAnnualOffer.price ?? '—'}/year · Cancel anytime`)
-    : (selectedPlan === 'monthly' ? 'Then $9.99/month unless canceled' : null);
+    : (selectedPlan === 'monthly' ? `Then ${monthlyOffer?.price ?? '$9.99'}/month unless canceled` : null);
 
   // iOS product field diagnostics — visible in Xcode console and EAS logs
   useEffect(() => {
@@ -420,6 +422,8 @@ export default function SubscriptionScreen() {
   }
 
   if (hasServerEntitlement) {
+    // Same view model as the Account screen so plan name and the renew/ends date can never disagree.
+    const subscriptionView = getSubscriptionView(user);
     return (
       <View style={styles.container}>
         <SafeAreaView style={styles.safeArea}>
@@ -441,7 +445,7 @@ export default function SubscriptionScreen() {
               <View style={styles.premiumInfoRow}>
                 <Ionicons name="calendar" size={20} color="#a1a1aa" />
                 <Text style={styles.premiumInfoText}>
-                  Plan: {((user?.subscription_plan ?? '') as string).charAt(0).toUpperCase() + ((user?.subscription_plan ?? '') as string).slice(1)}
+                  Plan: {subscriptionView.planLabel}
                 </Text>
               </View>
               {isTrialing && (
@@ -450,11 +454,11 @@ export default function SubscriptionScreen() {
                   <Text style={styles.premiumInfoText}>Status: Trial Active</Text>
                 </View>
               )}
-              {user?.subscription_expiration && (
+              {subscriptionView.dateRow && (
                 <View style={styles.premiumInfoRow}>
                   <Ionicons name="time" size={20} color="#a1a1aa" />
                   <Text style={styles.premiumInfoText}>
-                    {isTrialing ? 'Trial Ends' : 'Renews'}: {new Date(user.subscription_expiration).toLocaleDateString()}
+                    {subscriptionView.dateRow.label}: {new Date(subscriptionView.dateRow.value).toLocaleDateString()}
                   </Text>
                 </View>
               )}
@@ -506,19 +510,7 @@ export default function SubscriptionScreen() {
           {Platform.OS === 'ios' && (
             <View style={styles.featuresSection}>
               <Text style={styles.featuresSectionTitle}>Everything included in Pro</Text>
-              {[
-                'Route Weather Intelligence',
-                'Push Weather Alerts',
-                'Bridge Height & Truck Restriction Alerts',
-                'Truck Parking Finder',
-                'Boondocking & Free Camping Tools',
-                'Campground & Overnight Parking',
-                'Live Weather Radar',
-                'Connectivity Forecast',
-                'Solar Energy Forecast',
-                'Water Budget Advisor',
-                'Propane Usage Advisor',
-              ].map((feature) => (
+              {PREMIUM_FEATURES.map((feature) => (
                 <View key={feature} style={styles.featureRow}>
                   <Ionicons name="checkmark-circle" size={16} color="#22c55e" />
                   <Text style={styles.featureText}>{feature}</Text>
@@ -534,7 +526,7 @@ export default function SubscriptionScreen() {
           <View style={styles.plansContainer}>
             {[
               { label: 'Monthly', basePlanId: 'monthly', offer: Platform.OS === 'ios' ? iosMonthlyOffer : monthlyOffer, subtitle: Platform.OS === 'ios' ? iosMonthlyTrialSubtitle : 'Keeps access after your included 7-day full-access period', badge: 'Recommended' },
-              { label: 'Annual', basePlanId: 'annual', offer: Platform.OS === 'ios' ? iosAnnualOffer : annualOffer, subtitle: Platform.OS === 'ios' ? iosAnnualTrialSubtitle : '$59.99/year' },
+              { label: 'Annual', basePlanId: 'annual', offer: Platform.OS === 'ios' ? iosAnnualOffer : annualOffer, subtitle: Platform.OS === 'ios' ? iosAnnualTrialSubtitle : `${annualOffer?.price ?? '$59.99'}/year` },
             ].map(({ label, basePlanId, offer, subtitle, badge }) => {
               const price = offer?.price ?? '—';
               const interval = basePlanId === 'annual' ? 'year' : 'month';
