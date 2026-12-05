@@ -358,7 +358,7 @@ products `routecast_monthly` / `routecast_annual`.
 | `REVENUECAT_CHECK_TTL_SECONDS` | Render `routecast-backend` | Optional re-check throttle, default 300. |
 | `SENDGRID_API_KEY`, `SEND_FROM_EMAIL` | Render `routecast-backend` | Customer lifecycle emails (already used by the cron jobs). |
 | `OWNER_ALERT_EMAIL` | Render `routecast-backend` | Optional owner alerts for trial/cancel/billing issue/expiry. |
-| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` | Expo / EAS (iOS build) | **Public** Apple SDK key (`appl_…`). Without it iOS falls back to the legacy StoreKit path. |
+| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` | Expo / EAS (iOS build) | **Public** Apple SDK key (`appl_…`). **Required for iOS builds:** without it iOS shows "App Store billing is not configured" and cannot purchase, restore or switch plans (there is no StoreKit fallback). |
 | `EXPO_PUBLIC_BACKEND_URL` | Expo / EAS | Existing. |
 
 Adding `react-native-purchases` changes native code, so a new iOS build is required.

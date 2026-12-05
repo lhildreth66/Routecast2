@@ -18,7 +18,7 @@ import { buildUrl } from './apiConfig';
 import {
   fetchVerificationStatus,
   startVerificationPolling,
-  verifiedLoginRoute,
+  verifiedDestination,
 } from './utils/verificationStatus';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
@@ -127,9 +127,9 @@ export default function VerifyEmailScreen() {
     };
   }, [token, emailParam, isIos]);
 
-  // ── iOS: automatic verification detection + manual fallback ───────────────
+  // ── Native: automatic verification detection + manual fallback ────────────
   // Applies to the "Check Your Email" screen only (no token / error / verified param).
-  const waitingForVerification = isIos && !token && !errorParam && verifiedParam !== '1';
+  const waitingForVerification = Platform.OS !== 'web' && !token && !errorParam && verifiedParam !== '1';
   const [checkingVerified, setCheckingVerified] = useState(false);
   const [notVerifiedYet, setNotVerifiedYet] = useState(false);
   const redirected = useRef(false);
@@ -155,13 +155,9 @@ export default function VerifyEmailScreen() {
   const goAfterVerified = useCallback(() => {
     if (redirected.current) return;
     redirected.current = true;
-    if (accessToken) {
-      refreshUser().catch(() => {});
-      router.replace('/');
-    } else {
-      router.replace(verifiedLoginRoute(emailParam) as any);
-    }
-  }, [accessToken, emailParam, refreshUser]);
+    if (accessToken) refreshUser().catch(() => {});
+    router.replace(verifiedDestination({ isIos, hasSession: !!accessToken, email: emailParam }) as any);
+  }, [accessToken, emailParam, isIos, refreshUser]);
 
   useEffect(() => {
     if (!waitingForVerification || (!pollParam && !accessToken)) return undefined;

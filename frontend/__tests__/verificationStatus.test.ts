@@ -78,3 +78,21 @@ describe('startVerificationPolling', () => {
     expect(check).toHaveBeenCalledTimes(calls);
   });
 });
+
+
+import { verifiedDestination } from '../app/utils/verificationStatus';
+
+describe('verifiedDestination', () => {
+  it('goes home when a session already exists, on both platforms', () => {
+    expect(verifiedDestination({ isIos: true, hasSession: true })).toBe('/');
+    expect(verifiedDestination({ isIos: false, hasSession: true })).toBe('/');
+  });
+
+  it('iOS without a session signs in first, carrying the verified banner and email', () => {
+    expect(verifiedDestination({ isIos: true, hasSession: false, email: 'a@b.co' })).toBe('/login?verified=1&email=a%40b.co');
+  });
+
+  it('Android without a session goes to the subscription screen, matching the emailed deep link', () => {
+    expect(verifiedDestination({ isIos: false, hasSession: false, email: 'a@b.co' })).toBe('/subscription');
+  });
+});

@@ -35,6 +35,17 @@ export function verifiedLoginRoute(email?: string): string {
   return `/login?${query.join('&')}`;
 }
 
+/**
+ * Where to go once the account is verified (detected by polling or the manual button).
+ *  - signed in: the app home
+ *  - iOS, no session: sign in first (purchases are bound to the account) with the verified banner
+ *  - Android, no session: the subscription screen, exactly as the emailed deep link does
+ */
+export function verifiedDestination({ isIos, hasSession, email }: { isIos: boolean; hasSession: boolean; email?: string }): string {
+  if (hasSession) return '/';
+  return isIos ? verifiedLoginRoute(email) : '/subscription';
+}
+
 export interface PollingOptions {
   check: () => Promise<boolean>;
   onVerified: () => void;
