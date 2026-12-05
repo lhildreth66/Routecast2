@@ -1198,3 +1198,12 @@ describe('buildCardAccessibilityLabel (accessibility)', () => {
   });
 });
 
+
+
+describe('buildGoogleMapsDirectionsUrl startNavigation', () => {
+  it('adds dir_action=navigate only when asked, and never changes the default URL', () => {
+    const { buildGoogleMapsDirectionsUrl } = require('../app/utils/routeComparison');
+    expect(buildGoogleMapsDirectionsUrl(null, 'Key West, FL', [])).not.toContain('dir_action');
+    expect(buildGoogleMapsDirectionsUrl(null, 'Key West, FL', [], [], true)).toContain('dir_action=navigate');
+  });
+});

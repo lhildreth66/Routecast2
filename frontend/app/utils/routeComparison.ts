@@ -487,7 +487,8 @@ export function buildGoogleMapsDirectionsUrl(
   origin: string | null,
   destination: string,
   waypoints: string[],
-  avoid: ('tolls' | 'highways')[] = []
+  avoid: ('tolls' | 'highways')[] = [],
+  startNavigation = false
 ): string {
   const params = new URLSearchParams({
     api: '1',
@@ -505,6 +506,12 @@ export function buildGoogleMapsDirectionsUrl(
   }
   if (avoid.length > 0) {
     params.set('avoid', avoid.join(','));
+  }
+  // dir_action=navigate asks the mobile Maps app to begin turn-by-turn immediately. Only ever set
+  // together with an omitted origin (live GPS): with an explicit origin Google would navigate from
+  // the device position instead, which is exactly the "entered origin dropped" bug.
+  if (startNavigation) {
+    params.set('dir_action', 'navigate');
   }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }

@@ -9,6 +9,7 @@ import {
   Platform,
   Share,
   Linking,
+  Alert,
   Modal,
   TextInput,
   Dimensions,
@@ -26,7 +27,7 @@ import { resolveRoutePointCondition } from './utils/routeCondition';
 import { footerBottomPadding, headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { InsetHeader, ModalSafeArea } from './components/SafeAreaHeader';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
-import { resolveNavigationUrl } from './utils/navigationHandoff';
+import { openFirstAvailable, openedApproximateFallback, resolveNavigationUrls } from './utils/navigationHandoff';
 import { displayDestination } from './utils/originSelection';
 import {
   buildRouteOptions,
@@ -608,19 +609,28 @@ export default function RouteScreen() {
     });
   };
 
-  // All maps handoffs go through resolveNavigationUrl (unit-tested): required stops are never
-  // dropped, a manual origin is never replaced by GPS, and iOS keeps Apple Maps for the primary
-  // route while a non-primary recommended route opens Google Maps with its shaping waypoints.
-  const openInMapsForRoute = (option?: RouteOption | null) => {
+  // All maps handoffs go through resolveNavigationUrls (unit-tested): Google Maps first on every
+  // platform for the primary AND the recommended route, with a per-platform fallback chain.
+  // Required stops are never dropped and a manual origin is never replaced by GPS.
+  const openInMapsForRoute = async (option?: RouteOption | null) => {
     if (!routeData) return;
     const requiredStops = (routeData.stops || []).map((s) => s.location).filter(Boolean);
-    Linking.openURL(
-      resolveNavigationUrl(
+    const opened = await openFirstAvailable(
+      resolveNavigationUrls(
         Platform.OS,
         { origin: routeData.origin, destination: routeData.destination, requiredStops },
         option,
       ),
+      (url) => Linking.openURL(url),
     );
+    if (!opened) {
+      Alert.alert('Could not open maps', 'No maps app could be opened on this device. Install Google Maps and try again.');
+    } else if (openedApproximateFallback(opened, option)) {
+      Alert.alert(
+        'Google Maps unavailable',
+        'Opened Apple Maps with your start and destination. It may choose a different road than the recommended route. Install Google Maps for the exact recommended route.',
+      );
+    }
   };
   const openInMaps = () => openInMapsForRoute(null);
 
