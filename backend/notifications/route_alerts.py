@@ -22,6 +22,11 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 from services.web_push_service import WebPushService
+from notifications.alert_escalation import (
+    LOOKBACK_MINUTES as ESCALATION_LOOKBACK_MINUTES,
+    blocked_without_distance,
+    evaluate_escalation,
+)
 from pymongo.errors import OperationFailure
 
 logger = logging.getLogger(__name__)
@@ -650,6 +655,13 @@ class RouteAlertService:
             logger.warning("[route-alerts] failed recent alert lookup for %s: %s", monitor_id, exc)
             return False
 
+    def get_recent_alert_sends(self, alert_id: str, monitor_id: str, *, minutes: int) -> List[Dict[str, Any]]:
+        """Every push of this NWS alert id to this monitor within the window (one record per band)."""
+        if not alert_id or not monitor_id:
+            return []
+        cutoff = self.now() - timedelta(minutes=minutes)
+        return list(self.db.sent_alerts.find({"alert_id": alert_id, "monitor_id": monitor_id, "sent_at": {"$gte": cutoff}}))
+
     def count_recent(self, monitor_id: str, minutes: int = 60, exclude_events: Optional[List[str]] = None) -> int:
         cutoff = self.now() - timedelta(minutes=minutes)
         query: Dict[str, Any] = {"monitor_id": monitor_id, "sent_at": {"$gte": cutoff}}
@@ -669,6 +681,7 @@ class RouteAlertService:
         headline: str,
         expires: Optional[str],
         alert_key: Optional[str] = None,
+        severity: Optional[str] = None,
     ) -> None:
         now = self.now()
         base_doc = {
@@ -682,6 +695,7 @@ class RouteAlertService:
             "distance_miles": distance_miles,
             "headline": headline,
             "expires": expires,
+            "severity": severity,
         }
         query = {
             "monitor_id": base_doc["monitor_id"],
@@ -715,6 +729,8 @@ class RouteAlertService:
                     "expires": expires,
                     "distance_miles": distance_miles,
                 }
+                if severity:
+                    update_fields["severity"] = severity
                 # Ensure alert_key and route_signature are refreshed if provided.
                 if alert_key:
                     update_fields["alert_key"] = alert_key
@@ -1153,6 +1169,18 @@ class CriticalRouteAlertWorker:
         }
         return prepared, stats
 
+    def _prior_alert_sends(self, alert_id: str, monitor_id: str) -> Optional[List[Dict[str, Any]]]:
+        """Earlier pushes of this alert to this monitor, or None when the service keeps no history
+        (callers then fall back to the blanket 6h suppression, failing closed rather than spamming)."""
+        getter = getattr(self.service, "get_recent_alert_sends", None)
+        if getter is None:
+            return None
+        try:
+            return list(getter(alert_id, monitor_id, minutes=ESCALATION_LOOKBACK_MINUTES))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[route-alerts] prior send lookup failed alert_id=%s monitor_id=%s: %s", alert_id, monitor_id, exc)
+            return None
+
     def _has_sent(self, route_signature: str, route_id: str, alert_id: str, band: str, monitor_id: Optional[str] = None) -> bool:
         try:
             return self.service.has_sent(route_signature, route_id, alert_id, band, monitor_id=monitor_id)
@@ -1343,22 +1371,24 @@ class CriticalRouteAlertWorker:
                     )
                     point_union_ids.append(union_id)
                     stats["alerts_found"] += 1
-                    # Enforce per-alert-id cooldown (6 hours) before any other checks
-                    logger.info(
-                        "[route-alerts] cooldown_precheck",
-                        extra={
-                            "run_id": run_label,
-                            "monitor_id": monitor_id,
-                            "alert_id": alert_id,
-                            "event": props.get("event"),
-                            "raw_id": alert.get("id"),
-                            "prop_id": props.get("id"),
-                        },
-                    )
-                    if self.service.has_sent_recent_alert(alert_id, monitor_id, minutes=360):
-                        stats["skipped"] += 1
-                        stats["alerts_suppressed_already_sent"] += 1
-                        continue
+                    # Per-alert history decides whether this is a first push, a meaningful escalation, or noise.
+                    prior_sends = self._prior_alert_sends(alert_id, monitor_id)
+                    if prior_sends is None:
+                        # No send history available (legacy service): keep the blanket 6h suppression.
+                        if self.service.has_sent_recent_alert(alert_id, monitor_id, minutes=360):
+                            stats["skipped"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
+                    elif prior_sends:
+                        blocked = blocked_without_distance(prior_sends, now=self.now())
+                        if blocked:
+                            logger.info(
+                                "[route-alerts] escalation_blocked",
+                                extra={"run_id": run_label, "monitor_id": monitor_id, "alert_id": alert_id, "reason": blocked},
+                            )
+                            stats["skipped"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
                     if not self._is_critical(alert):
                         logger.info(
                             "[route-alerts] skipped_type",
@@ -1384,34 +1414,63 @@ class CriticalRouteAlertWorker:
                         stats["skipped_distance"] += 1
                         continue
 
-                    if self.service.alert_key_recent(monitor_id, alert_key, self.cooldown_minutes):
-                        stats["skipped"] += 1
-                        stats["skipped_dedupe"] += 1
-                        stats["alerts_suppressed_already_sent"] += 1
-                        continue
+                    severity = props.get("severity")
+                    escalation_reason: Optional[str] = None
+                    if prior_sends:
+                        decision = evaluate_escalation(
+                            prior_sends,
+                            severity=severity,
+                            band=band,
+                            distance_miles=distance,
+                            now=self.now(),
+                        )
+                        if not decision.send:
+                            logger.info(
+                                "[route-alerts] escalation_suppressed",
+                                extra={"run_id": run_label, "monitor_id": monitor_id, "alert_id": alert_id, "reason": decision.reason, "band": band},
+                            )
+                            stats["skipped"] += 1
+                            stats["skipped_dedupe"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
+                        escalation_reason = decision.reason
+                        logger.info(
+                            "[route-alerts] escalation_allowed",
+                            extra={"run_id": run_label, "monitor_id": monitor_id, "alert_id": alert_id, "reason": escalation_reason, "band": band, "severity": severity},
+                        )
 
-                    if self._skip_for_recent(monitor_id, route_signature, route_id, alert_id, band):
-                        stats["skipped"] += 1
-                        stats["skipped_dedupe"] += 1
-                        stats["alerts_suppressed_already_sent"] += 1
-                        continue
+                    # The first push of an alert goes through the existing per-key/per-band/event dedupe.
+                    # A meaningful escalation has already passed the stricter escalation policy above
+                    # (min gap, per-alert cap, only-beyond-what-was-sent), so those same-band layers are skipped.
+                    if escalation_reason is None:
+                        if self.service.alert_key_recent(monitor_id, alert_key, self.cooldown_minutes):
+                            stats["skipped"] += 1
+                            stats["skipped_dedupe"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
 
-                    if band == "within_15" and self._has_sent(route_signature, route_id, alert_id, "within_5", monitor_id=monitor_id):
-                        stats["skipped"] += 1
-                        stats["skipped_dedupe"] += 1
-                        stats["alerts_suppressed_already_sent"] += 1
-                        continue
+                        if self._skip_for_recent(monitor_id, route_signature, route_id, alert_id, band):
+                            stats["skipped"] += 1
+                            stats["skipped_dedupe"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
 
-                    if self._has_sent(route_signature, route_id, alert_id, band, monitor_id=monitor_id):
-                        stats["skipped"] += 1
-                        stats["skipped_dedupe"] += 1
-                        stats["alerts_suppressed_already_sent"] += 1
-                        continue
+                        if band == "within_15" and self._has_sent(route_signature, route_id, alert_id, "within_5", monitor_id=monitor_id):
+                            stats["skipped"] += 1
+                            stats["skipped_dedupe"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
 
-                    if self.service.within_cooldown(monitor_id, event, self.cooldown_minutes):
-                        stats["skipped"] += 1
-                        stats["alerts_suppressed_cooldown"] += 1
-                        continue
+                        if self._has_sent(route_signature, route_id, alert_id, band, monitor_id=monitor_id):
+                            stats["skipped"] += 1
+                            stats["skipped_dedupe"] += 1
+                            stats["alerts_suppressed_already_sent"] += 1
+                            continue
+
+                        if self.service.within_cooldown(monitor_id, event, self.cooldown_minutes):
+                            stats["skipped"] += 1
+                            stats["alerts_suppressed_cooldown"] += 1
+                            continue
 
                     if event != "Tornado Warning":
                         if non_tornado_budget <= 0:
@@ -1451,6 +1510,8 @@ class CriticalRouteAlertWorker:
                         "distance": distance,
                         "payload": payload,
                         "alert_key": alert_key,
+                        "severity": severity,
+                        "escalation": escalation_reason,
                     }
                 )
 
@@ -1616,6 +1677,7 @@ class CriticalRouteAlertWorker:
                         payload.get("headline") if isinstance(payload, dict) else None,
                         payload.get("expires") if isinstance(payload, dict) else None,
                         alert_key=alert_key,
+                        severity=item.get("severity"),
                     )
                     sent_alert_ids.append(alert_id)
                 logger.info(
