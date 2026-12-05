@@ -12,9 +12,9 @@ describe('billingGuards', () => {
         .toBe('routecast2://login?verified=1&email=user%40example.com');
     });
 
-    it('uses guarded app login route on native', () => {
+    it('sends native users straight to the subscription screen', () => {
       expect(verifySuccessRoute({ isWeb: false, email: 'user@example.com' }))
-        .toBe('/login?verified=1&email=user%40example.com');
+        .toBe('/subscription');
     });
   });
 

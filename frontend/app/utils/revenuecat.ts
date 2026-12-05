@@ -17,6 +17,13 @@ export function isRevenueCatIosEnabled(): boolean {
   return Platform.OS === 'ios' && getRevenueCatIosKey().startsWith('appl_');
 }
 
+/** iOS billing always goes through RevenueCat; the unverified StoreKit path is never used. */
+export function usesRevenueCatBilling(): boolean {
+  return Platform.OS === 'ios';
+}
+
+export const REVENUECAT_NOT_CONFIGURED = 'App Store billing is not configured. Please update the app.';
+
 export interface RevenueCatProduct {
   id: string;
   displayPrice: string;
@@ -33,6 +40,7 @@ function sdk(): any {
 
 /** Configure once, then bind the SDK to the backend user id (the RevenueCat app user id). */
 export async function ensureRevenueCatUser(userId: string): Promise<void> {
+  if (!isRevenueCatIosEnabled()) throw new Error(REVENUECAT_NOT_CONFIGURED);
   const Purchases = sdk();
   if (configuredFor === undefined) {
     Purchases.configure({ apiKey: getRevenueCatIosKey(), appUserID: userId });

@@ -3,11 +3,11 @@ import { Platform } from 'react-native';
 import * as IAP from 'expo-iap';
 import {
   RevenueCatProduct,
-  isRevenueCatIosEnabled,
   isUserCancelled,
   loadRevenueCatProducts,
   purchaseRevenueCatPackage,
   restoreRevenueCatPurchases,
+  usesRevenueCatBilling,
 } from '../utils/revenuecat';
 
 type BillingProduct = IAP.ProductSubscription;
@@ -52,9 +52,9 @@ const IOS_SKUS        = [IOS_SKU_MONTHLY, IOS_SKU_ANNUAL];
 const SUBSCRIPTION_SKU = ANDROID_SUBSCRIPTION_SKU;
 
 export function useBilling(appUserId?: string | null): BillingApi {
-  // iOS purchases go through RevenueCat when the public SDK key is configured.
-  // Android always stays on expo-iap / Google Play.
-  const useRevenueCat = isRevenueCatIosEnabled();
+  // iOS purchases always go through RevenueCat (a missing SDK key surfaces as an error,
+  // never as a fallback to unverified StoreKit). Android stays on expo-iap / Google Play.
+  const useRevenueCat = usesRevenueCatBilling();
   const [rcProducts, setRcProducts] = useState<RevenueCatProduct[]>([]);
   const [products, setProducts] = useState<BillingProduct[]>([]);
   const [isLoading, setLoading] = useState(false);
