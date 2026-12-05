@@ -13,6 +13,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { clearPendingVerification, loadPendingVerification, resumeVerifiedLogin } from './utils/pendingVerification';
+import { fetchVerificationStatus, verifiedLoginRoute } from './utils/verificationStatus';
 import { useAuth } from '../contexts/AuthContext';
 import {
   getPendingPurchase,
@@ -124,6 +126,22 @@ export default function LoginScreen() {
     if (!emailParam || email) return;
     setEmail(emailParam);
   }, [emailParam, email]);
+
+  // The app may have been relaunched while the user verified their email on another device.
+  // If a verification was pending and the account is now verified, show the "Email verified" banner.
+  useEffect(() => {
+    if (verified === '1') return;
+    let active = true;
+    resumeVerifiedLogin({
+      load: loadPendingVerification,
+      check: fetchVerificationStatus,
+      clear: clearPendingVerification,
+      replace: (route) => router.replace(route as any),
+      loginRoute: verifiedLoginRoute,
+      isActive: () => active,
+    });
+    return () => { active = false; };
+  }, [verified]);
 
   // Defensive guard – should never be true since AuthProvider blocks children
   // until hydration completes, but keeps hook ordering intact.
@@ -255,6 +273,7 @@ export default function LoginScreen() {
                   <TouchableOpacity
                     onPress={() => setShowPassword(!showPassword)}
                     style={styles.eyeButton}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   >
                     <Ionicons
                       name={showPassword ? 'eye-off-outline' : 'eye-outline'}

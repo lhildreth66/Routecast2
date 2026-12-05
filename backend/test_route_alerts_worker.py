@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 import hashlib
+import pytest
 import json
 import httpx
 
@@ -36,8 +37,16 @@ class InMemoryService:
         self.monitors = []
         self.current_route_id: str | None = None
 
-    def get_active_monitors(self):
-        return self.monitors
+    def get_active_monitors(self, limit: int = 200):
+        return self.monitors[:limit]
+
+    def has_sent_recent_alert(self, alert_id, monitor_id, *, minutes):
+        # Mirrors RouteAlertService: the 6h per-alert-id cooldown (49684adb) runs before band checks.
+        cutoff = self.now(timezone.utc) - timedelta(minutes=minutes)
+        return any(
+            s["alert_id"] == alert_id and s["monitor_id"] == monitor_id and s["sent_at"] >= cutoff
+            for s in self.sent
+        )
 
     def has_sent(self, route_signature_val, route_id, alert_id, band):
         return any(
@@ -59,7 +68,14 @@ class InMemoryService:
             and s["event"] not in events
         )
 
-    def record_sent(self, monitor_id, route_signature_val, route_id, alert_id, event, band, distance, headline, expires, alert_key=None):
+    def get_recent_alert_sends(self, alert_id, monitor_id, *, minutes):
+        cutoff = self.now(timezone.utc) - timedelta(minutes=minutes)
+        return [
+            dict(s) for s in self.sent
+            if s["alert_id"] == alert_id and s["monitor_id"] == monitor_id and s["sent_at"] >= cutoff
+        ]
+
+    def record_sent(self, monitor_id, route_signature_val, route_id, alert_id, event, band, distance, headline, expires, alert_key=None, severity=None):
         self.sent.append(
             {
                 "monitor_id": monitor_id,
@@ -70,6 +86,8 @@ class InMemoryService:
                 "event": event,
                 "sent_at": self.now(timezone.utc),
                 "alert_key": alert_key,
+                "distance_miles": distance,
+                "severity": severity,
             }
         )
 
@@ -101,12 +119,12 @@ def make_monitor(route_id: str = "r1"):
     }
 
 
-def make_alert(event: str = "Severe Thunderstorm Warning", alert_id: str = "a1"):
+def make_alert(event: str = "Severe Thunderstorm Warning", alert_id: str = "a1", severity: str = "Severe"):
     return {
         "id": alert_id,
         "properties": {
             "event": event,
-            "severity": "Severe",
+            "severity": severity,
             "headline": f"{event} headline",
         },
         "geometry": {"coordinates": [[[0.0, 0.0]]]},
@@ -143,50 +161,97 @@ def test_band_logic():
     assert worker._band_for_distance(16) is None
 
 
-def test_dedupe_allows_b_then_a(monkeypatch):
-    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+class Clock:
+    """Mutable clock so tests can let real time pass between worker passes."""
 
-    def now_fn(tz=None):
-        return now
+    def __init__(self):
+        self.now = datetime(2024, 1, 1, tzinfo=timezone.utc)
 
-    service = InMemoryService(now_fn=now_fn)
+    def __call__(self, tz=None):
+        return self.now
+
+    def advance(self, minutes):
+        self.now += timedelta(minutes=minutes)
+
+
+def _escalation_worker(monkeypatch, alert, distance):
+    clock = Clock()
+    service = InMemoryService(now_fn=clock)
     monitor = make_monitor()
     service.monitors = [monitor]
     service.current_route_id = monitor["route_id"]
+    worker = CriticalRouteAlertWorker(service, fetcher=lambda lat, lon: [alert], now_fn=clock)
+    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: distance["miles"])
+    return clock, service, monitor, worker
 
-    alert = make_alert()
 
-    # First pass at 10 miles (within_15)
-    worker = CriticalRouteAlertWorker(service, fetcher=lambda lat, lon: [alert])
-    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 10.0)
-    result1 = worker._process_monitor(monitor)
-    assert result1["sent"] == 1
+def test_dedupe_allows_b_then_a(monkeypatch):
+    """A storm that closes from within 15 mi to within 5 mi re-notifies once enough time has passed."""
+    distance = {"miles": 10.0}
+    clock, service, monitor, worker = _escalation_worker(monkeypatch, make_alert(), distance)
 
-    # Second pass closer (within_5) should send again
-    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 3.0)
-    result2 = worker._process_monitor(monitor)
-    assert result2["sent"] == 1
+    assert worker._process_monitor(monitor)["sent"] == 1
+
+    distance["miles"] = 3.0
+    clock.advance(90)
+    assert worker._process_monitor(monitor)["sent"] == 1
+    assert [s["band"] for s in service.sent] == ["within_15", "within_5"]
+
+
+def test_escalation_is_suppressed_until_the_min_gap_has_passed(monkeypatch):
+    distance = {"miles": 10.0}
+    clock, service, monitor, worker = _escalation_worker(monkeypatch, make_alert(), distance)
+    assert worker._process_monitor(monitor)["sent"] == 1
+
+    distance["miles"] = 3.0
+    clock.advance(5)  # closer, but only 5 minutes later: never spam
+    assert worker._process_monitor(monitor)["sent"] == 0
+
+
+def test_severity_increase_renotifies_without_a_band_change(monkeypatch):
+    distance = {"miles": 10.0}
+    alert = make_alert(severity="Severe")
+    clock, service, monitor, worker = _escalation_worker(monkeypatch, alert, distance)
+    assert worker._process_monitor(monitor)["sent"] == 1
+
+    alert["properties"]["severity"] = "Extreme"
+    clock.advance(90)
+    assert worker._process_monitor(monitor)["sent"] == 1
+    assert [s["severity"] for s in service.sent] == ["Severe", "Extreme"]
+
+
+def test_unchanged_hazard_is_never_repeated(monkeypatch):
+    distance = {"miles": 10.0}
+    clock, service, monitor, worker = _escalation_worker(monkeypatch, make_alert(), distance)
+    assert worker._process_monitor(monitor)["sent"] == 1
+    for _ in range(5):
+        clock.advance(120)
+        assert worker._process_monitor(monitor)["sent"] == 0
+    assert len(service.sent) == 1
+
+
+def test_oscillating_across_the_band_boundary_cannot_renotify(monkeypatch):
+    distance = {"miles": 10.0}
+    clock, service, monitor, worker = _escalation_worker(monkeypatch, make_alert(), distance)
+    assert worker._process_monitor(monitor)["sent"] == 1
+    distance["miles"] = 3.0
+    clock.advance(90)
+    assert worker._process_monitor(monitor)["sent"] == 1  # within_5: real escalation
+    for miles in (9.0, 4.0, 9.0, 4.0):
+        distance["miles"] = miles
+        clock.advance(90)
+        assert worker._process_monitor(monitor)["sent"] == 0
+    assert len(service.sent) == 2
 
 
 def test_dedupe_blocks_a_then_b(monkeypatch):
-    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    """Already notified within 5 mi; the same alert later reading as within 15 mi is never re-sent."""
+    distance = {"miles": 3.0}
+    clock, service, monitor, worker = _escalation_worker(monkeypatch, make_alert(), distance)
+    assert worker._process_monitor(monitor)["sent"] == 1
 
-    def now_fn(tz=None):
-        return now
-
-    service = InMemoryService(now_fn=now_fn)
-    monitor = make_monitor()
-    service.monitors = [monitor]
-    service.current_route_id = monitor["route_id"]
-    alert = make_alert()
-
-    worker = CriticalRouteAlertWorker(service, fetcher=lambda lat, lon: [alert])
-    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 3.0)
-    result1 = worker._process_monitor(monitor)
-    assert result1["sent"] == 1
-
-    # Now at 10 miles (within_15) should skip because within_5 already sent
-    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 10.0)
+    distance["miles"] = 10.0
+    clock.advance(120)
     result2 = worker._process_monitor(monitor)
     assert result2["sent"] == 0
     assert result2["skipped_dedupe"] >= 1

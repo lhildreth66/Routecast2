@@ -5,7 +5,7 @@ module.exports = {
     '^.+\\.(js|jsx|ts|tsx)$': 'babel-jest',
   },
   transformIgnorePatterns: [
-    'node_modules/(?!(react-native|@react-native|@react-native-community|expo-.*)/)',
+    'node_modules/(?!(react-native|@react-native|@react-native-community|@expo|expo-.*)/)',
   ],
   moduleNameMapper: {
     '^react-native$': 'react-native',

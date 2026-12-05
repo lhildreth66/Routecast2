@@ -8,6 +8,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding } from './utils/safeArea';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -129,7 +130,7 @@ export default function WeatherAlertsScreen() {
   if (!routeData) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : 16 }]}>
+        <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 8) }]}>
           <Text style={styles.headerTitle}>Weather Alerts</Text>
         </View>
         <View style={styles.errorContainer}>
@@ -145,7 +146,7 @@ export default function WeatherAlertsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : 16 }]}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 8) }]}>
         <Text style={styles.headerTitle}>⚠️ Weather Alerts</Text>
       </View>
 

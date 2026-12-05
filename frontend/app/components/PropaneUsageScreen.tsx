@@ -14,6 +14,9 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from '../utils/safeArea';
 import {
   calcPropane,
   PropaneInputs,
@@ -41,11 +44,11 @@ const Stepper = ({
   <View style={s.stepRow}>
     <Text style={s.stepLabel}>{label}</Text>
     <View style={s.stepControls}>
-      <TouchableOpacity style={s.stepBtn} onPress={onDec}>
+      <TouchableOpacity style={s.stepBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} onPress={onDec}>
         <Text style={s.stepBtnTxt}>−</Text>
       </TouchableOpacity>
       <Text style={s.stepVal}>{display}</Text>
-      <TouchableOpacity style={s.stepBtn} onPress={onInc}>
+      <TouchableOpacity style={s.stepBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} onPress={onInc}>
         <Text style={s.stepBtnTxt}>+</Text>
       </TouchableOpacity>
     </View>
@@ -104,6 +107,8 @@ const BreakdownRow = ({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 const PropaneUsageScreen: React.FC = () => {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   // ── Inputs ──
   const [outsideTempF,    setOutsideTempF]    = useState(35);
   const [nights,          setNights]          = useState(3);
@@ -147,7 +152,23 @@ const PropaneUsageScreen: React.FC = () => {
   ];
 
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+    <ScrollView
+      style={s.root}
+      contentContainerStyle={[s.content, { paddingTop: headerTopPadding(insets.top, 8) }]}
+      showsVerticalScrollIndicator={false}
+    >
+
+      {/* Back — navigation headers are hidden app-wide, so this screen supplies its own */}
+      <TouchableOpacity
+        onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        style={s.backButton}
+        hitSlop={TOUCH_SLOP}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+      >
+        <Ionicons name="arrow-back" size={22} color="#60a5fa" />
+        <Text style={s.backText}>Back</Text>
+      </TouchableOpacity>
 
       {/* Header */}
       <Text style={s.h1}>⛽ Propane Planner</Text>
@@ -388,6 +409,8 @@ const s = StyleSheet.create({
   root:    { flex: 1, backgroundColor: '#0a0a0a' },
   content: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 40 },
 
+  backButton: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: MIN_TOUCH_TARGET, marginBottom: 8 },
+  backText:   { color: '#60a5fa', fontSize: 16, fontWeight: '500' },
   h1:       { fontSize: 26, fontWeight: '700', color: '#f9fafb', marginBottom: 4 },
   subtitle: { fontSize: 13, color: '#6b7280', marginBottom: 20 },
 

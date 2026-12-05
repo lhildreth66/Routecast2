@@ -1,6 +1,7 @@
 # STRIPE DISABLED - Google Play submission - do not delete
 """
-Entire file disabled for Stripe removal.
+Stripe portal tests. routers.subscription no longer imports stripe (Stripe removed for the
+Google Play / Apple RevenueCat release), so the whole module is skipped rather than failing.
 """
 import pytest
 from types import SimpleNamespace
@@ -9,6 +10,8 @@ from unittest.mock import AsyncMock
 from fastapi import HTTPException
 
 from routers import subscription as subscription_router
+
+pytestmark = pytest.mark.skip(reason="Stripe disabled for Google Play / iOS RevenueCat release")
 
 
 class _FakeUsersCollection:

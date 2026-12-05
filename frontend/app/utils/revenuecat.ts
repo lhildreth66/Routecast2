@@ -3,7 +3,7 @@
  * entitlement by reading RevenueCat server-side (POST subscription/revenuecat/sync).
  * Android never uses this module (it stays on expo-iap / Google Play).
  */
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { buildUrl } from '../apiConfig';
 
 const IOS_SKUS = ['routecast_monthly', 'routecast_annual'];
@@ -27,9 +27,17 @@ export const REVENUECAT_NOT_CONFIGURED = 'App Store billing is not configured. P
 export interface RevenueCatProduct {
   id: string;
   displayPrice: string;
+  /** Numeric price in the store currency, used only to derive the annual savings. */
+  price?: number;
   title?: string;
   rcPackage: any;
 }
+
+export const IOS_MONTHLY_SKU = 'routecast_monthly';
+export const IOS_ANNUAL_SKU = 'routecast_annual';
+
+/** Apple's subscription management page; the fallback when the in-app sheet is unavailable. */
+export const APPLE_MANAGE_SUBSCRIPTIONS_URL = 'https://apps.apple.com/account/subscriptions';
 
 let configuredFor: string | null | undefined;
 
@@ -63,14 +71,48 @@ export async function loadRevenueCatProducts(userId: string): Promise<RevenueCat
     .map((pkg) => ({
       id: pkg.product.identifier,
       displayPrice: pkg.product.priceString,
+      price: typeof pkg.product.price === 'number' ? pkg.product.price : undefined,
       title: pkg.product.title,
       rcPackage: pkg,
     }));
 }
 
-export async function purchaseRevenueCatPackage(userId: string, pkg: any): Promise<void> {
+export async function purchaseRevenueCatPackage(userId: string, pkg: any): Promise<any> {
   await ensureRevenueCatUser(userId);
-  await sdk().purchasePackage(pkg);
+  return sdk().purchasePackage(pkg);
+}
+
+/**
+ * The App Store plans this customer is currently subscribed to. Both
+ * products live in one subscription group, so more than one entry means a
+ * plan switch produced a duplicate and must be surfaced, never hidden.
+ */
+export function activeApplePlans(customerInfo: any): string[] {
+  const active: unknown = customerInfo?.activeSubscriptions;
+  if (!Array.isArray(active)) return [];
+  return active.filter((id): id is string => id === IOS_MONTHLY_SKU || id === IOS_ANNUAL_SKU);
+}
+
+export async function getActiveApplePlans(userId: string): Promise<string[]> {
+  await ensureRevenueCatUser(userId);
+  return activeApplePlans(await sdk().getCustomerInfo());
+}
+
+/**
+ * Open Apple's subscription management. Prefers the in-app StoreKit sheet and
+ * falls back to the App Store subscriptions page, so the button always does something.
+ */
+export async function openAppleManageSubscriptions(userId?: string | null): Promise<void> {
+  if (userId && isRevenueCatIosEnabled()) {
+    try {
+      await ensureRevenueCatUser(userId);
+      await sdk().showManageSubscriptions();
+      return;
+    } catch {
+      // fall through to the App Store page
+    }
+  }
+  await Linking.openURL(APPLE_MANAGE_SUBSCRIPTIONS_URL);
 }
 
 export async function restoreRevenueCatPurchases(userId: string): Promise<void> {

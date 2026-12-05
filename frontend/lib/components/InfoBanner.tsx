@@ -49,7 +49,7 @@ export default function InfoBanner({ message, duration = 5000, style, testID }: 
         <Ionicons name="information-circle" size={16} color="#0f172a" />
       </View>
       <Text style={styles.text}>{message}</Text>
-      <TouchableOpacity onPress={dismiss} style={styles.close} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+      <TouchableOpacity onPress={dismiss} style={styles.close} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
         <Ionicons name="close" size={14} color="#0f172a" />
       </TouchableOpacity>
     </Animated.View>

@@ -3,7 +3,7 @@ import Head from 'expo-router/head';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Platform, AppState } from 'react-native';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { registerDevicePushTokenOnce } from './pushRegistration';
 import { hasActiveSubscription, shouldForcePaywall, isWebAllowed } from './routing/billingGuards';
@@ -156,6 +156,17 @@ Notifications.setNotificationHandler({
  */
 function NativePushRegistrar() {
   const { accessToken, user } = useAuth();
+  // The backend stamps badge=1 on every push and nothing else clears it, so on iOS
+  // the app-icon badge would stay on forever. Clear it whenever the app is in front.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    const clear = () => { Notifications.setBadgeCountAsync(0).catch(() => {}); };
+    clear();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') clear();
+    });
+    return () => sub.remove();
+  }, []);
   useEffect(() => {
     if (Platform.OS === 'web') return;
     if (!accessToken || !user?.user_id) return;

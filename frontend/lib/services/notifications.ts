@@ -7,6 +7,8 @@ import Constants from 'expo-constants';
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
     shouldPlaySound: true,
     shouldSetBadge: true,
   }),
@@ -204,7 +206,7 @@ export function addNotificationResponseReceivedListener(
 export function removeNotificationSubscription(
   subscription: Notifications.Subscription
 ): void {
-  Notifications.removeNotificationSubscription(subscription);
+  subscription.remove();
 }
 
 // Export notification types for use in components

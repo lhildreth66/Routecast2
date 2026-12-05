@@ -358,7 +358,30 @@ products `routecast_monthly` / `routecast_annual`.
 | `REVENUECAT_CHECK_TTL_SECONDS` | Render `routecast-backend` | Optional re-check throttle, default 300. |
 | `SENDGRID_API_KEY`, `SEND_FROM_EMAIL` | Render `routecast-backend` | Customer lifecycle emails (already used by the cron jobs). |
 | `OWNER_ALERT_EMAIL` | Render `routecast-backend` | Optional owner alerts for trial/cancel/billing issue/expiry. |
-| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` | Expo / EAS (iOS build) | **Public** Apple SDK key (`appl_…`). Without it iOS falls back to the legacy StoreKit path. |
+| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` | Expo / EAS (iOS build) | **Public** Apple SDK key (`appl_…`). **Required for iOS builds:** without it iOS shows "App Store billing is not configured" and cannot purchase, restore or switch plans (there is no StoreKit fallback). |
 | `EXPO_PUBLIC_BACKEND_URL` | Expo / EAS | Existing. |
 
 Adding `react-native-purchases` changes native code, so a new iOS build is required.
+
+## Android: switching Monthly → Annual in the app
+
+Account → **Switch to Annual** (Android only) lets an existing Google Play monthly subscriber move to
+the annual plan **without creating any new product or changing any price**. It uses the existing
+subscription `routecast_vs1` and its existing base plans `monthly` / `annual`:
+
+1. The app reads the current purchase token and the annual base-plan offer (never the 7-day trial offer)
+   from Google Play, then calls `requestPurchase` with `purchaseTokenAndroid` (the current purchase)
+   and `replacementModeAndroid = 1` (`WITH_TIME_PRORATION`): Google Play replaces the purchase in place
+   and credits the unused monthly time. Without the old token Play refuses the purchase, so a second
+   concurrent subscription cannot be created.
+2. The new purchase is acknowledged and its token is sent to the existing `POST /subscription/verify/google`.
+   The backend derives the plan from Google's `basePlanId` (`annual` → `yearly`), replaces the stored
+   token, and never lowers access on a failed or inconclusive verification
+   (`backend/test_google_plan_switch.py`).
+3. If Google reports the change late, the app shows "pending"; Play's own renewal notification updates
+   the backend via `linkedPurchaseToken`, and **Restore Purchases** on the Subscription screen also works.
+
+Offered only to an **active**, auto-renewing, Google-billed **monthly** subscriber (not trialing,
+canceling, past due, Apple/admin/legacy-Stripe). Code: `app/utils/androidPlanSwitch.ts` (logic, unit-tested),
+`app/utils/androidPlanSwitchPlay.ts` (expo-iap), `app/hooks/useAndroidPlans.ts` (live Play prices).
+Legacy Stripe live checks stay disabled (`_STRIPE_LIVE_CHECKS_ENABLED = False`).

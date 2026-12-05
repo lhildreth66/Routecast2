@@ -1,0 +1,5 @@
+{
+  "lastReleasedVersionName": "1.0.179",
+  "lastReleasedVersionCode": 251,
+  "note": "Raise both values after each Google Play release. The next Android build must not go below them; versionCode must strictly increase for every new upload."
+}

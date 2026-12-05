@@ -161,11 +161,11 @@ function Stepper({ value, onChange, min = 1, max = 99 }: {
   const n = parseInt(value) || 1;
   return (
     <View style={styles.stepper}>
-      <TouchableOpacity style={styles.stepBtn} onPress={() => onChange(String(Math.max(min, n - 1)))} disabled={n <= min}>
+      <TouchableOpacity style={styles.stepBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} onPress={() => onChange(String(Math.max(min, n - 1)))} disabled={n <= min}>
         <Ionicons name="remove" size={16} color={n <= min ? '#52525b' : '#e4e4e7'} />
       </TouchableOpacity>
       <Text style={styles.stepValue}>{n}</Text>
-      <TouchableOpacity style={styles.stepBtn} onPress={() => onChange(String(Math.min(max, n + 1)))} disabled={n >= max}>
+      <TouchableOpacity style={styles.stepBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} onPress={() => onChange(String(Math.min(max, n + 1)))} disabled={n >= max}>
         <Ionicons name="add" size={16} color={n >= max ? '#52525b' : '#e4e4e7'} />
       </TouchableOpacity>
     </View>

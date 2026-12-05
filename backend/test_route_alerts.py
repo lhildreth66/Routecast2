@@ -94,11 +94,21 @@ def matches(doc, query):  # noqa: ANN001
             if not any(matches(doc, sub) for sub in value):
                 return False
             continue
+        if key == "$and":
+            if not all(matches(doc, sub) for sub in value):
+                return False
+            continue
         if isinstance(value, dict):
             if "$gte" in value:
                 probe = doc.get(key)
                 if probe is None or probe < value["$gte"]:
                     return False
+            if "$gt" in value:
+                probe = doc.get(key)
+                if probe is None or probe <= value["$gt"]:
+                    return False
+            if "$exists" in value and (key in doc) != value["$exists"]:
+                return False
             if "$nin" in value and doc.get(key) in value["$nin"]:
                 return False
             continue
@@ -215,3 +225,28 @@ def test_worker_respects_hourly_cap_for_non_tornado():
 
     assert result["sent"] == 0
     assert not push.sent
+
+
+def test_real_service_records_severity_and_returns_send_history_for_escalation():
+    from datetime import timedelta
+    from notifications.alert_escalation import evaluate_escalation
+
+    clock = {"now": datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)}
+    service = RouteAlertService(FakeDB(), push_gateway=FakePushGateway(), now_fn=lambda: clock["now"])
+
+    service.record_sent("m1", "sig", "r1", "alert-9", "Tornado Warning", "within_15", 12.0, "headline", None,
+                        alert_key="k", severity="Severe")
+    # Another monitor and another alert must never leak into this alert's history.
+    service.record_sent("m2", "sig", "r1", "alert-9", "Tornado Warning", "within_15", 12.0, "h", None, severity="Severe")
+    service.record_sent("m1", "sig", "r1", "alert-OTHER", "Tornado Warning", "within_15", 12.0, "h", None, severity="Severe")
+
+    history = service.get_recent_alert_sends("alert-9", "m1", minutes=24 * 60)
+    assert len(history) == 1
+    assert history[0]["severity"] == "Severe" and history[0]["band"] == "within_15" and history[0]["distance_miles"] == 12.0
+
+    clock["now"] += timedelta(minutes=90)
+    assert evaluate_escalation(history, severity="Severe", band="within_5", distance_miles=3.0, now=clock["now"]).reason == "closer_band"
+    assert not evaluate_escalation(history, severity="Severe", band="within_15", distance_miles=12.0, now=clock["now"]).send
+    # Outside the lookback window the history is empty again.
+    clock["now"] += timedelta(hours=25)
+    assert service.get_recent_alert_sends("alert-9", "m1", minutes=24 * 60) == []
