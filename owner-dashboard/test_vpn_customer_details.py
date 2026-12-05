@@ -150,7 +150,8 @@ class VPNCustomerPageTests(unittest.TestCase):
             self.assertIn("Customer geography", page)
             self.assertIn("Country (approx.)", page)
             self.assertIn("<td>Saudi Arabia</td>", page)
-            self.assertLess(page.index("Georgia</td>", page.index("Customer geography")), page.index("Saudi Arabia</td>", page.index("Customer geography")))
+            self.assertLess(page.index("Georgia</td>"), page.index("Saudi</td>"))
+            self.assertLess(page.index("Saudi</td>"), page.index("No location</td>"))
             self.assertIn("2 of 3 genuine customers", page)
 
     def test_status_column_uses_the_required_labels(self):
