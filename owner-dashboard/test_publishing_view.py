@@ -29,6 +29,27 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(currency,{"USD":Decimal("4.5"),"GBP":Decimal("2.25")})
         self.assertIn("GBP",p.money(currency))
 
+    def test_empty_estimator_workbook(self):
+        wb=Workbook()
+        wb.remove(wb.active)
+        for name, heading in [
+            ("Report Definitions","Report"),("Summary","Date"),
+            ("Combined Sales","Royalty Date"),("eBook Royalty","Royalty Date"),
+            ("Paperback Royalty","Royalty Date"),("Hardcover Royalty","Royalty Date"),
+            ("Orders Processed","Date"),("eBook Orders Placed","Date"),("KENP","Date")]:
+            wb.create_sheet(name).append([heading])
+        raw=io.BytesIO()
+        wb.save(raw)
+        for kind in ("orders","royalties"):
+            report=p.parse_report(raw.getvalue(),"estimator.xlsx",kind,"2026-01-01","2026-01-31")
+            self.assertEqual(report["rows"],[])
+            self.assertTrue(report["empty_estimator"])
+        wb["Summary"].append(["Unexpected data"])
+        raw=io.BytesIO()
+        wb.save(raw)
+        with self.assertRaises(ValueError):
+            p.parse_report(raw.getvalue(),"estimator.xlsx","orders","2026-01-01","2026-01-31")
+
     def test_reject_wrong_headers_and_range(self):
         with self.assertRaises(ValueError):
             p.parse_report(b"a,b\n1,2","bad.csv","orders","2026-01-01","2026-01-31")
