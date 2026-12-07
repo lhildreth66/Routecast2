@@ -29,6 +29,27 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(currency,{"USD":Decimal("4.5"),"GBP":Decimal("2.25")})
         self.assertIn("GBP",p.money(currency))
 
+    def test_empty_estimator_workbook(self):
+        wb=Workbook()
+        wb.remove(wb.active)
+        for name, heading in [
+            ("Report Definitions","Report"),("Summary","Date"),
+            ("Combined Sales","Royalty Date"),("eBook Royalty","Royalty Date"),
+            ("Paperback Royalty","Royalty Date"),("Hardcover Royalty","Royalty Date"),
+            ("Orders Processed","Date"),("eBook Orders Placed","Date"),("KENP","Date")]:
+            wb.create_sheet(name).append([heading])
+        raw=io.BytesIO()
+        wb.save(raw)
+        for kind in ("orders","royalties"):
+            report=p.parse_report(raw.getvalue(),"estimator.xlsx",kind,"2026-01-01","2026-01-31")
+            self.assertEqual(report["rows"],[])
+            self.assertTrue(report["empty_estimator"])
+        wb["Summary"].append(["Unexpected data"])
+        raw=io.BytesIO()
+        wb.save(raw)
+        with self.assertRaises(ValueError):
+            p.parse_report(raw.getvalue(),"estimator.xlsx","orders","2026-01-01","2026-01-31")
+
     def test_reject_wrong_headers_and_range(self):
         with self.assertRaises(ValueError):
             p.parse_report(b"a,b\n1,2","bad.csv","orders","2026-01-01","2026-01-31")
@@ -42,7 +63,7 @@ class PublishingTests(unittest.TestCase):
             self.assertIn("Connect YouTube",p.render_youtube())
             body=dashboard.render_portfolio()
             self.assertIn(b"Amazon KDP Publishing",body)
-            self.assertIn(b"Boparoo Buddies",body)
+            self.assertIn(b"YouTube Channel Analytics",body)
 
     def youtube_responses(self):
         return [
@@ -91,6 +112,36 @@ class PublishingTests(unittest.TestCase):
             self.assertIn("YouTube reports unavailable",result)
             self.assertNotIn("Lifetime channel views",result)
             self.assertEqual(api.call_count,3)
+
+    def test_new_channels_registered_and_missing_reports_visible(self):
+        with patch.dict("os.environ", {}, clear=True):
+            page=p.render_youtube("30","unfortunately-alive")
+            self.assertIn("@UnfortunatelyAliveStories",page)
+            self.assertIn("Travel Nursing Secrets",page)
+            self.assertIn("RouteCast Weather",page)
+            self.assertIn("not connected",page)
+            kdp=p.render_kdp()
+            self.assertIn("KDP data not imported",kdp)
+            self.assertIn("Eli",kdp)
+            self.assertIn("Before You Sign That Travel Nurse Contract",kdp)
+
+    def test_separate_channel_identity_and_cache(self):
+        env={"YOUTUBE_TRAVEL_NURSING_CLIENT_ID":"id","YOUTUBE_TRAVEL_NURSING_CLIENT_SECRET":"secret",
+             "YOUTUBE_TRAVEL_NURSING_REFRESH_TOKEN":"token","YOUTUBE_TRAVEL_NURSING_CHANNEL_ID":"nursing"}
+        responses=[
+            {"items":[{"id":"nursing","snippet":{"title":"Travel Nursing Secrets"},"statistics":{"viewCount":"5"}}]},
+            {"rows":[[5,0,0,0,0,0,0]]}, {}, {}
+        ]
+        with patch.dict("os.environ",env,clear=True),patch.object(p,"refresh_token",return_value="test") as token,patch.object(p,"api",side_effect=responses):
+            d=p.youtube_report("30","travel-nursing")
+            self.assertEqual(d["channel"]["id"],"nursing")
+            self.assertIsNone(p.youtube_report("30","boparoo"))
+            self.assertEqual(p.youtube_report("30","travel-nursing")["totals"]["views"],5)
+            token.assert_called_once_with("travel-nursing")
+        p.CACHE.clear()
+        with patch.dict("os.environ",dict(env,YOUTUBE_TRAVEL_NURSING_CHANNEL_ID="different"),clear=True),patch.object(p,"refresh_token",return_value="test"),patch.object(p,"api",return_value=responses[0]):
+            with self.assertRaises(ValueError):
+                p.youtube_report("30","travel-nursing")
 
     def test_youtube_missing_like_count_is_not_zero(self):
         responses=self.youtube_responses()

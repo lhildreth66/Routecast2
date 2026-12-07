@@ -19,7 +19,15 @@ from google.auth.transport.requests import Request as GoogleRequest
 from pymongo import MongoClient
 from openpyxl import load_workbook
 
-BOOKS = ("Little Cozy Escapes", "Mighty Machines Coloring Book")
+BOOKS = ("Little Cozy Escapes", "Mighty Machines Coloring Book", "Eli’s Firetruck", "Before You Sign That Travel Nurse Contract")
+# Each channel uses its own refresh token and verified identity. Keep legacy Boparoo settings.
+YOUTUBE_CHANNELS = {
+    "boparoo": ("Boparoo Buddies", "@BoparooBuddies", "YOUTUBE"),
+    "routecast": ("RouteCast Weather", "", "YOUTUBE_ROUTECAST"),
+    "unfortunately-alive": ("Unfortunately Alive", "@UnfortunatelyAliveStories", "YOUTUBE_UNFORTUNATELY_ALIVE"),
+    "travel-nursing": ("Travel Nursing Secrets", "@TravelNursingSecretsRN", "YOUTUBE_TRAVEL_NURSING"),
+}
+DEFAULT_CHANNEL = "boparoo"
 INITIAL_VIDEO_ID = "SEXedd-UnO4"
 YT_ENV = ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")
 YT_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly",
@@ -28,7 +36,7 @@ CACHE = {}
 LOCK = Lock()
 MAX_UPLOAD = 8 * 1024 * 1024
 PERIODS = {"7": 7, "30": 30, "90": 90, "365": 365}
-SHEETS = {"orders": {"orders", "orders report"},
+SHEETS = {"orders": {"orders", "orders report", "orders processed"},
           "royalties": {"paperback royalty", "paperback royalties", "royalties estimator", "royalties"}}
 
 def esc(v):
@@ -45,19 +53,24 @@ def table(headers, rows):
 def panel(title, body):
     return '<section class="panel" style="margin-bottom:16px"><h2>'+esc(title)+'</h2>'+body+'</section>'
 
-def configured_youtube():
-    return all(os.getenv(key, "").strip() for key in YT_ENV)
+def configured_youtube(channel=DEFAULT_CHANNEL):
+    prefix = YOUTUBE_CHANNELS[channel][2]
+    fields = ("CLIENT_ID", "CLIENT_SECRET", "REFRESH_TOKEN")
+    if channel != DEFAULT_CHANNEL:
+        fields += ("CHANNEL_ID",)
+    return all(os.getenv(prefix+"_"+field, "").strip() for field in fields)
 
 def api(url, token, params):
     req = Request(url+"?"+urlencode(params), headers={"Authorization":"Bearer "+token, "Accept":"application/json"})
     with urlopen(req, timeout=8) as response:
         return json.load(response)
 
-def refresh_token():
-    scopes = YT_SCOPES + (["https://www.googleapis.com/auth/yt-analytics-monetary.readonly"] if os.getenv("YOUTUBE_MONETARY") == "1" else [])
-    credentials = Credentials(None, refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"],
+def refresh_token(channel=DEFAULT_CHANNEL):
+    prefix = YOUTUBE_CHANNELS[channel][2]
+    scopes = YT_SCOPES + (["https://www.googleapis.com/auth/yt-analytics-monetary.readonly"] if os.getenv(prefix+"_MONETARY") == "1" else [])
+    credentials = Credentials(None, refresh_token=os.environ[prefix+"_REFRESH_TOKEN"],
                               token_uri="https://oauth2.googleapis.com/token",
-                              client_id=os.environ["YOUTUBE_CLIENT_ID"], client_secret=os.environ["YOUTUBE_CLIENT_SECRET"],
+                              client_id=os.environ[prefix+"_CLIENT_ID"], client_secret=os.environ[prefix+"_CLIENT_SECRET"],
                               scopes=scopes)
     transport = GoogleRequest()
     def bounded(*args, **kwargs):
@@ -66,23 +79,24 @@ def refresh_token():
     credentials.refresh(bounded)
     return credentials.token
 
-def youtube_report(period="30"):
-    if period not in PERIODS:
-        raise ValueError("Invalid period")
-    if not configured_youtube():
+def youtube_report(period="30", channel_key=DEFAULT_CHANNEL):
+    if period not in PERIODS or channel_key not in YOUTUBE_CHANNELS:
+        raise ValueError("Invalid period or channel")
+    prefix = YOUTUBE_CHANNELS[channel_key][2]
+    if not configured_youtube(channel_key):
         return None
     with LOCK:
-        cached = CACHE.get(("youtube", period))
+        cached = CACHE.get(("youtube", channel_key, period))
     if cached and monotonic()-cached[0] < 300:
         return cached[1]
-    token = refresh_token()
+    token = refresh_token(channel_key)
     channel_data = api("https://www.googleapis.com/youtube/v3/channels",token,
                        {"part":"snippet,statistics,contentDetails","mine":"true"})
     channels = channel_data.get("items",[])
     if len(channels) != 1:
         raise ValueError("Expected one authorized YouTube channel")
     channel = channels[0]
-    expected = os.getenv("YOUTUBE_CHANNEL_ID","").strip()
+    expected = os.getenv(prefix+"_CHANNEL_ID","").strip()
     if expected and channel["id"] != expected:
         raise ValueError("Wrong YouTube channel")
     video_meta = {}
@@ -99,9 +113,9 @@ def youtube_report(period="30"):
         page = api("https://www.googleapis.com/youtube/v3/playlistItems",token,
                    {"part":"contentDetails","playlistId":uploads,"maxResults":50})
         recent = [item["contentDetails"]["videoId"] for item in page.get("items",[])]
-    current_ids = list(dict.fromkeys([INITIAL_VIDEO_ID]+recent))
+    current_ids = list(dict.fromkeys(([INITIAL_VIDEO_ID] if channel_key == DEFAULT_CHANNEL else [])+recent))
     load_video_meta(current_ids)
-    if INITIAL_VIDEO_ID not in video_meta:
+    if channel_key == DEFAULT_CHANNEL and INITIAL_VIDEO_ID not in video_meta:
         raise ValueError("Authorized channel does not own the initial Boparoo Buddies video")
     # The API has no channel-level current like count. Sum only the identified
     # recent videos, and explicitly label this limited coverage.
@@ -131,7 +145,7 @@ def youtube_report(period="30"):
         except Exception:
             historical_errors.append("older video details")
     revenue = None
-    if os.getenv("YOUTUBE_MONETARY") == "1":
+    if os.getenv(prefix+"_MONETARY") == "1":
         r = historical("revenue",dict(params,metrics="estimatedRevenue",currency="USD"))
         if r.get("rows"):
             revenue = r["rows"][0][0]
@@ -140,23 +154,32 @@ def youtube_report(period="30"):
             "historical_errors":historical_errors,"revenue":revenue,"start":start.isoformat(),"end":end.isoformat(),
             "stamp":datetime.now(timezone.utc).isoformat(timespec="seconds")}
     with LOCK:
-        CACHE[("youtube",period)] = (monotonic(),data)
+        CACHE[("youtube",channel_key,period)] = (monotonic(),data)
     return data
 
-def render_youtube(period="30"):
-    filters = '<p>'+ " · ".join('<a href="/apps/youtube-content?period='+p+'">'+p+' days</a>' for p in PERIODS)+'</p>'
+def render_youtube(period="30", channel_key=DEFAULT_CHANNEL):
+    if channel_key not in YOUTUBE_CHANNELS or period not in PERIODS:
+        raise ValueError("Invalid period or channel")
+    label, handle, prefix = YOUTUBE_CHANNELS[channel_key]
+    def channel_link(key, title):
+        return '<a class="refresh" style="display:inline-block;margin:4px" href="/apps/youtube-content?'+esc(urlencode({"channel":key,"period":period}))+'">'+esc(title)+'</a>'
+    selector = '<div style="margin-bottom:16px">'+''.join(channel_link(key, info[0]+(" (selected)" if key==channel_key else "")) for key, info in YOUTUBE_CHANNELS.items())+'</div>'
+    filters = '<p>'+ " · ".join('<a href="/apps/youtube-content?'+esc(urlencode({"channel":channel_key,"period":p}))+'">'+p+' days</a>' for p in PERIODS)+'</p>'
+    intro = selector+'<h2>'+esc(label)+'</h2>'
+    if handle:
+        intro += '<p><a href="https://www.youtube.com/'+esc(handle)+'" target="_blank" rel="noopener noreferrer">'+esc(handle)+'</a></p>'
     try:
-        d = youtube_report(period)
+        d = youtube_report(period, channel_key)
     except Exception:
-        return filters+panel("YouTube reports unavailable",'<p>Check that OAuth authorized the Boparoo Buddies channel that owns video SEXedd-UnO4, API access and quota. No zeroes are inferred.</p>')
+        return intro+filters+panel("YouTube reports unavailable",'<p>Check the authorized channel identity, API permissions and quota. No zeroes are inferred.</p>')
     if d is None:
-        return filters+panel("Connect YouTube",'<p>Authorize Boparoo Buddies using read-only YouTube OAuth credentials. Once configured, this page retrieves real channel analytics on demand.</p>')
+        return intro+filters+panel("Connect YouTube",'<p>This channel is listed but not connected. Authorize '+esc(label)+' with its own read-only OAuth credentials and verified channel ID. Once configured, this page retrieves real analytics on demand.</p>')
     totals=d["totals"]; stats=d["channel"].get("statistics",{})
     def val(k):
         return totals.get(k,"—")
     current = "".join(tile(label,value,detail) for label,value,detail in [
         ("Lifetime channel views",stats.get("viewCount","—"),"Latest available YouTube Data API count"),
-        ("Likes on listed recent videos",d["current_likes"] if d["current_likes"] is not None else "—",f"Current likes across {d['current_like_video_count']} recent / original videos"),
+        ("Likes on listed recent videos",d["current_likes"] if d["current_likes"] is not None else "—",f"Current likes across {d['current_like_video_count']} listed videos"),
         ("Channel subscribers",stats.get("subscriberCount","—") if not stats.get("hiddenSubscriberCount") else "—","Current channel count"),
         ("Published videos",stats.get("videoCount","—"),"Public videos")])
     cards = "".join(tile(label,value,detail) for label,value,detail in [
@@ -175,17 +198,36 @@ def render_youtube(period="30"):
         if ident not in reported:
             videos.append([item.get("snippet",{}).get("title",ident),"—","—","—","—","—",item.get("statistics",{}).get("viewCount","—"),item.get("statistics",{}).get("likeCount","—")])
     warning = '<p>Some historical reports are unavailable. Current channel and video statistics remain visible.</p>' if d["historical_errors"] else ''
-    return ('<p>'+esc(d["channel"]["snippet"]["title"])+' · Retrieved '+esc(d["stamp"])+' (cached up to five minutes)</p>'
+    return (intro+'<p>'+esc(d["channel"]["snippet"]["title"])+' · Retrieved '+esc(d["stamp"])+' (cached up to five minutes)</p>'
             +'<h2>Current performance</h2><p>Latest available counts from YouTube Data API; not filtered by date. Shares are only available through processed analytics.</p>'
             +'<div class="kpis">'+current+'</div>'
             +'<h2>Historical analytics</h2>'+filters+'<p>Requested '+esc(d["start"])+' to '+esc(d["end"])+'. Processed analytics may lag behind current counts; missing values are shown as —.</p>'
             +warning+'<div class="kpis">'+cards+'</div>'
-            +panel("Videos (first Short, top 50 by period views and recent uploads)",table(["Video","Period views","Watch minutes","Avg. seconds","Period likes","Period shares","Lifetime views","Current likes"],videos))
+            +panel("Videos (top 50 by period views and recent uploads)",table(["Video","Period views","Watch minutes","Avg. seconds","Period likes","Period shares","Lifetime views","Current likes"],videos))
             +panel("Daily viewing activity",table(["Day","Views","Watch minutes"],d["daily"]))
             +'<p>YouTube analytics may lag and may omit restricted or unavailable metrics. Lifetime figures are not period totals. Made-for-kids restrictions remain in effect.</p>')
 
 def normalized(v):
     return re.sub(r"[^a-z0-9]+"," ",str(v or "").lower()).strip()
+
+# KDP's empty Royalties Estimator workbook contains only these nine headings.
+# Match the full workbook signature, not arbitrary blank or single-column files.
+EMPTY_ESTIMATOR = {
+    "report definitions": "Report", "summary": "Date",
+    "combined sales": "Royalty Date", "ebook royalty": "Royalty Date",
+    "paperback royalty": "Royalty Date", "hardcover royalty": "Royalty Date",
+    "orders processed": "Date", "ebook orders placed": "Date", "kenp": "Date",
+}
+
+def empty_estimator(wb):
+    sheets = {normalized(s): s for s in wb.sheetnames}
+    if len(wb.sheetnames) != len(EMPTY_ESTIMATOR) or sheets.keys() != EMPTY_ESTIMATOR.keys():
+        return False
+    for name, heading in EMPTY_ESTIMATOR.items():
+        ws = wb[sheets[name]]
+        if ws.max_row != 1 or ws.max_column != 1 or ws.cell(1, 1).value != heading:
+            return False
+    return True
 
 def source_rows(raw, filename, kind):
     if not raw or len(raw)>MAX_UPLOAD:
@@ -199,6 +241,9 @@ def source_rows(raw, filename, kind):
             raise ValueError("Workbook too large")
     wb=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
     try:
+        if empty_estimator(wb):
+            # None is reserved for a recognized empty estimator workbook.
+            return None
         matches=[s for s in wb.sheetnames if normalized(s) in SHEETS[kind]]
         if len(matches)!=1:
             if len(wb.sheetnames)!=1:
@@ -234,6 +279,10 @@ def parse_report(raw, filename, kind, start, end):
     if start>end or end>date.today() or (end-start).days>3660:
         raise ValueError("Invalid report coverage")
     rows=source_rows(raw,filename,kind)
+    if rows is None:
+        return {"kind":kind,"start":start.isoformat(),"end":end.isoformat(),"rows":[],
+                "stamp":datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "empty_estimator":True}
     aliases={"title":("title","book title"),"asin":("asin","asin isbn","isbn"),
              "marketplace":("marketplace",),"day":("date","order date","royalty date"),
              "paid":("paid units",),"free":("free units",),
@@ -299,7 +348,9 @@ def save_kdp(report):
         raise ValueError("Report too large for storage")
     with LOCK, MongoClient(os.environ["KDP_MONGO_URI"],serverSelectionTimeoutMS=3000,connectTimeoutMS=3000,socketTimeoutMS=5000) as client:
         coll=kdp_collection(client)
-        previous=coll.find_one({"_id":report["kind"]},{"start":1,"end":1})
+        previous=coll.find_one({"_id":report["kind"]},{"start":1,"end":1,"rows":{"$slice":1}})
+        if previous and previous.get("rows") and report.get("empty_estimator"):
+            raise ValueError("Empty estimator cannot replace a previously populated report")
         if previous and (report["start"]>previous["start"] or report["end"]<previous["end"]):
             raise ValueError("New export must cover the complete previously imported date range")
         coll.replace_one({"_id":report["kind"]},dict(report,_id=report["kind"]),upsert=True)
@@ -349,15 +400,18 @@ def render_kdp(csrf=""):
     rows=[]
     for ident,b in sorted(books.items(),key=lambda x:x[1]["title"]):
         rows.append([b["title"],ident,b["paid"] if orders else "—",b["sold"] if royalties else "—",b["refunds"] if royalties else "—",b["net"] if royalties else "—",money(b["amounts"])])
-    registered="<p>Initial publishing titles: "+esc(" · ".join(BOOKS))+". Books are matched by ASIN/ISBN from the actual export; all future titles appear when reported.</p>"
-    cards='<div class="kpis">'+tile("Paid orders",sum(daily.values()) if orders else "—","Imported order report coverage")+tile("Net units sold",sum(b["net"] for b in books.values()) if royalties else "—","Imported royalty report coverage")+tile("Reported royalties",money(currencies),"Currencies kept separate; not payouts")+'</div>'
-    coverage="".join('<p>'+esc(k.title())+': '+esc(r["start"])+' to '+esc(r["end"])+' · imported '+esc(r["stamp"])+'</p>' for k,r in reports.items())
+    registered="<p>Registered publishing titles: "+esc(" · ".join(BOOKS))+". Books are matched by ASIN/ISBN from the actual export; all future titles appear when reported.</p>"
+    if not orders or not royalties:
+        missing = " and ".join(label for label, report in (("orders",orders),("royalties",royalties)) if not report)
+        registered += panel("KDP data not imported", '<p>Missing '+esc(missing)+' report. No live KDP feed is connected; dashes do not mean zero sales. <a href="https://kdpreports.amazon.com/" target="_blank" rel="noopener noreferrer">Open KDP Reports</a> to download your original reports, then import below.</p>')
+    cards='<div class="kpis">'+tile("Paid orders",sum(daily.values()) if orders else "—","Imported order report coverage")+tile("Net units sold",sum(b["net"] for b in books.values()) if royalties else "—","Imported royalty report coverage")+tile("Reported royalties",money(currencies) if currencies else ("0 (no royalty rows)" if royalties else "—"),"Currencies kept separate; not payouts")+'</div>'
+    coverage="".join('<p>'+esc(k.title())+': '+esc(r["start"])+' to '+esc(r["end"])+' · imported '+esc(r["stamp"])+(' · Empty KDP estimator; date coverage declared by owner, not embedded in workbook.' if r.get("empty_estimator") else '')+'</p>' for k,r in reports.items())
     form=""
     if kdp_configured() and csrf:
         form='<form method="post" action="/apps/amazon-kdp/import" enctype="multipart/form-data"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><p><label>Report <select name="kind"><option value="orders">Orders report</option><option value="royalties">Paperback royalty report</option></select></label></p><p><label>Export start <input type="date" name="start" required></label> <label>Export end <input type="date" name="end" required></label></p><p><input type="file" name="file" accept=".csv,.xlsx" required></p><button class="refresh" type="submit">Import KDP report</button></form>'
     else:
         form='<p>Configure dedicated persistent KDP storage before importing.</p>'
-    instructions='<p>Export the complete history for all titles and marketplaces from Amazon KDP. Upload the original Orders report and a separate paperback royalty report. Each import replaces its previous full snapshot, rather than adding duplicate sales. Export date ranges must encompass prior coverage. Verify that both reports have matching coverage before comparing units. Amazon reports shipped print books, not pending orders. No live API is connected.</p>'
+    instructions='<p>Export the complete history for all titles and marketplaces from Amazon KDP. Upload the original Orders report and a separate paperback royalty report. A recognized empty Royalties Estimator workbook may be imported for both types using the same file; enter the actual export date range and only use a complete all-books, all-marketplaces export. Each import replaces its previous full snapshot, rather than adding duplicate sales. Export date ranges must encompass prior coverage. Verify that both reports have matching coverage before comparing units. Amazon reports shipped print books, not pending orders. No live API is connected.</p>'
     months=defaultdict(int)
     for day,count in daily.items():
         months[day[:7]]+=count
@@ -375,11 +429,15 @@ def render_kdp(csrf=""):
 def portfolio_snapshot(product):
     with LOCK:
         if product=="youtube-content":
-            e=CACHE.get(("youtube","30"))
-            if e and monotonic()-e[0]<300:
-                t=e[1]["totals"]
-                return [(label,str(t[key])) for label,key in (("Views · 30 days","views"),("Watch minutes · 30 days","estimatedMinutesWatched")) if key in t],["YouTube Analytics"]
-            return [],["YouTube Analytics"] if configured_youtube() else []
+            metrics, sources = [], []
+            for key, (label, handle, prefix) in YOUTUBE_CHANNELS.items():
+                if not configured_youtube(key):
+                    continue
+                sources.append(label)
+                e=CACHE.get(("youtube",key,"30"))
+                if e and monotonic()-e[0]<300 and "views" in e[1]["totals"]:
+                    metrics.append((label+" views · 30 days",str(e[1]["totals"]["views"])))
+            return metrics,sources
         e=CACHE.get("kdp")
         if e and monotonic()-e[0]<300:
             reports=e[1]; books,daily,markets,amounts=kdp_summary(reports)

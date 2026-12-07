@@ -1,6 +1,11 @@
 name: Owner dashboard tests
 on:
   push:
+    branches: [routecast-owner-dashboard-v1, dashboard-multi-youtube-kdp-reporting]
+    paths:
+      - 'owner-dashboard/**'
+      - '.github/workflows/owner-dashboard-tests.yml'
+  pull_request:
     branches: [routecast-owner-dashboard-v1]
     paths:
       - 'owner-dashboard/**'

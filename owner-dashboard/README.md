@@ -122,3 +122,34 @@ Owner-confirmed first video: https://youtube.com/shorts/SEXedd-UnO4 (The Boparoo
 The Emergent VPN customer page shows summary cards (genuine customers only), Eastern Time dates, recorded subscription/trial start and expiration, plan, billing platform and one of: Paid, Trialing, Expired, Complimentary, Registered – No Subscription, Needs Verification. Paid requires an active Google Play or Apple subscription recorded by the backend as production; anything unverifiable is Needs Verification. Missing dates show "Not recorded". Known test and reviewer accounts (sandbox subscriptions, reserved test domains, and exact addresses in the optional VPN_TEST_ACCOUNT_EMAILS comma-separated variable) are counted separately and excluded from customer statistics. No account is labelled spam. Read-only; no customer records are written.
 
 Daily Android download summary: set VPN_DAILY_SUMMARY=1 on hildreth-dashboard (also requires EMERGENT_CUSTOMERS_URL/KEY, and the VPN backend with SMTP and OWNER_ALERT_EMAIL configured). After 8:00 AM Eastern the dashboard posts yesterday's figures to the backend, which emails emergentvpn@gmail.com once per date. Google Play figures come from the Play Console install statistics in the existing PLAY_EARNINGS_URI bucket (stats/installs/installs_com.emergentvpn_YYYYMM_overview.csv, Daily User Installs, usually delayed, Pacific Time). Google Ads figures are attributed install conversions for the Android app campaign. The two are reported separately and never added together; unavailable data is not shown as zero. The Play installs path is derived from the documented Play Console export layout and must be confirmed against the live bucket.
+
+
+### Additional YouTube channels and KDP reporting
+
+The YouTube page has a separate selector for Boparoo Buddies, RouteCast Weather,
+Unfortunately Alive (@UnfortunatelyAliveStories), and Travel Nursing Secrets
+(@TravelNursingSecretsRN). Existing Boparoo `YOUTUBE_*` environment variables
+are unchanged. For the additional channels, provision the following private
+Render environment variable prefixes, respectively:
+
+- `YOUTUBE_ROUTECAST`
+- `YOUTUBE_UNFORTUNATELY_ALIVE`
+- `YOUTUBE_TRAVEL_NURSING`
+
+Each prefix requires `_CLIENT_ID`, `_CLIENT_SECRET`, `_REFRESH_TOKEN`, and
+`_CHANNEL_ID` (the verified YouTube channel ID, not the handle).
+Use offline read-only OAuth consent separately for each selected channel.
+The OAuth client can be reused where the Google project permits it; never
+reuse another channel's refresh token or place credentials in source control.
+Optional `_MONETARY=1` requires monetary read-only consent. Verify each
+channel's identity against YouTube Studio before trusting analytics. Missing
+or unauthorized channels show explicit unavailable status; cached metrics are
+isolated by channel and period.
+
+KDP is a separate data source from Amazon Ads. The KDP page requires a private
+`KDP_MONGO_URI` and an original Orders report and paperback royalty report
+from https://kdpreports.amazon.com/. Import each with its full date coverage.
+No Amazon Ads API approval or YouTube connection populates these reports.
+The page now explicitly identifies missing imports and lists the known titles;
+the registered titles are not evidence of sales. Verify actual exported column
+headers before relying on import coverage. Never represent missing data as zero.
