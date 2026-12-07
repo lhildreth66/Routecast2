@@ -22,6 +22,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import axios from 'axios';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
@@ -168,9 +169,15 @@ export default function RouteAlertsScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
       {/* Header */}
-      <View style={[styles.header, Platform.OS === 'ios' ? { paddingTop: insets.top + 8 } : {}]}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 8) }]}>
         {Platform.OS !== 'ios' && (
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={styles.backBtn}
+            hitSlop={TOUCH_SLOP}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
             <Ionicons name="arrow-back" size={24} color="#fff" />
             <Text style={styles.backText}>Back</Text>
           </TouchableOpacity>
@@ -410,6 +417,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginRight: 12,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingRight: 8,
   },
   backText: {
     color: '#fff',
@@ -434,6 +443,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingVertical: 16,
+    minHeight: MIN_TOUCH_TARGET,
     marginHorizontal: 16,
     marginTop: 8,
     borderTopWidth: 1,

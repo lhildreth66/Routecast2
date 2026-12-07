@@ -114,8 +114,11 @@ export function useBilling(appUserId?: string | null): BillingApi {
       errorSub.remove();
       IAP.endConnection?.();
     };
+    // Only RevenueCat re-binds on a user change. The Google Play connection must stay stable
+    // (a re-run would end the connection and drop listeners mid-purchase), so Android's
+    // dependency never changes with the signed-in user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useRevenueCat, appUserId]);
+  }, [useRevenueCat, useRevenueCat ? appUserId : null]);
 
   const connectRevenueCat = async () => {
     if (!appUserId) {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,12 +11,27 @@ import {
   ActionSheetIOS,
   Linking,
   Platform,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
 import axios from 'axios';
+import { useIosPlans } from './hooks/useIosPlans';
+import { getVersionLabel } from './utils/appVersion';
+import { switchToAnnual } from './utils/planSwitch';
+import {
+  openAppleManageSubscriptions,
+  restoreRevenueCatPurchases,
+  syncRevenueCatWithBackend,
+} from './utils/revenuecat';
+import { getSubscriptionView } from './utils/subscriptionDisplay';
+import { featuresForUser } from './utils/premiumFeatures';
+import { InfoRow } from './components/InfoRow';
+import { isGooglePlaySubscriber, openGooglePlayManageSubscriptions } from './utils/googlePlayManage';
+import { canSwitchToAnnualOnAndroid, switchToAnnualOnAndroid } from './utils/androidPlanSwitch';
+import { useAndroidPlans } from './hooks/useAndroidPlans';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -53,6 +68,177 @@ export default function AccountScreen() {
   const retryProfileLoad = () => {
     setProfileCheckDone(false);
     refreshUser().finally(() => setProfileCheckDone(true));
+  };
+
+  // ── iOS subscription actions (Apple / RevenueCat) ─────────────────────────
+  // Everything below is gated on Platform.OS === 'ios'; Android and web keep
+  // the screen they had, and Google Play billing is never touched from here.
+  const isIos = Platform.OS === 'ios';
+  const isAppleSubscriber = isIos && user?.subscription_provider === 'apple';
+  const plans = useIosPlans(isIos ? user?.user_id : null);
+  const [switching, setSwitching] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const [subscriptionNotice, setSubscriptionNotice] = useState('');
+  const actionInFlight = useRef(false);
+  const awaitingManageReturn = useRef(false);
+
+  // Re-read Apple's state through the backend, then reload the profile. Apple
+  // changes (auto-renew toggled, plan switched, billing retry) otherwise only
+  // reach us via webhook, so the card could show stale renewal details.
+  const refreshSubscription = async () => {
+    if (isIos && accessToken) {
+      try {
+        await syncRevenueCatWithBackend(accessToken);
+      } catch {
+        // No Apple subscription, or RevenueCat is unreachable: keep what the server has.
+      }
+    }
+    try {
+      await refreshUser();
+    } catch {
+      // non-fatal
+    }
+  };
+
+  useEffect(() => {
+    if (!isAppleSubscriber || !accessToken) return undefined;
+    refreshSubscription();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && awaitingManageReturn.current) {
+        awaitingManageReturn.current = false;
+        refreshSubscription();
+      }
+    });
+    return () => sub.remove();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAppleSubscriber, accessToken]);
+
+  const notify = (title: string, message: string) => Alert.alert(title, message);
+
+  // Android / Google Play: subscriptions are managed in the Play Store, never through RevenueCat.
+  const isGoogleSubscriber = isGooglePlaySubscriber(user, Platform.OS);
+  // Monthly -> Annual on Google Play, using the existing subscription product and base plans.
+  const canSwitchAndroid = canSwitchToAnnualOnAndroid(user, Platform.OS);
+  const androidPlans = useAndroidPlans(canSwitchAndroid);
+
+  const performSwitchToAnnualAndroid = async () => {
+    if (actionInFlight.current || !accessToken) return;
+    actionInFlight.current = true;
+    setSwitching(true);
+    setSubscriptionNotice('');
+    try {
+      // Required lazily so iOS and web never load the Play-specific module.
+      const { createPlaySwitchDeps } = require('./utils/androidPlanSwitchPlay');
+      const outcome = await switchToAnnualOnAndroid(createPlaySwitchDeps(accessToken));
+      try { await refreshUser(); } catch { /* non-fatal */ }
+      if (outcome.status === 'ok') {
+        setSubscriptionNotice('You are now on the Annual plan. Google Play applied the unused time on your monthly plan.');
+      } else if (outcome.status === 'pending') {
+        setSubscriptionNotice(outcome.message);
+      } else if (outcome.status === 'unavailable' || outcome.status === 'error') {
+        notify('Switch to Annual', outcome.message);
+      }
+      // 'cancelled': the customer dismissed Google Play's sheet; nothing changed.
+    } finally {
+      actionInFlight.current = false;
+      setSwitching(false);
+    }
+  };
+
+  const handleSwitchToAnnualAndroid = () => {
+    if (actionInFlight.current || !androidPlans.annual) return;
+    Alert.alert(
+      'Switch to Annual',
+      `Switch from Monthly to Annual (${androidPlans.annual.price}/year)? Google Play replaces your monthly plan in place and applies the unused time on it to the annual plan, so you are never charged for both. Google Play will show the exact amount before you confirm.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', onPress: performSwitchToAnnualAndroid },
+      ],
+    );
+  };
+  const handleManageGoogleSubscription = async () => {
+    if (!(await openGooglePlayManageSubscriptions())) {
+      notify('Manage Subscription', 'Open the Google Play Store > Profile > Payments & subscriptions to manage RouteCast.');
+    }
+  };
+
+  const handleManageSubscription = async () => {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    setManaging(true);
+    awaitingManageReturn.current = true;
+    try {
+      await openAppleManageSubscriptions(user?.user_id);
+    } catch {
+      awaitingManageReturn.current = false;
+      notify('Manage Subscription', 'Open Settings > Apple ID > Subscriptions to manage RouteCast.');
+    } finally {
+      actionInFlight.current = false;
+      setManaging(false);
+    }
+  };
+
+  const handleRestorePurchases = async () => {
+    if (actionInFlight.current || !user?.user_id || !accessToken) return;
+    actionInFlight.current = true;
+    setRestoring(true);
+    setSubscriptionNotice('');
+    try {
+      await restoreRevenueCatPurchases(user.user_id);
+      await syncRevenueCatWithBackend(accessToken);
+      await refreshUser();
+      notify('Purchases Restored', 'Your RouteCast Premium subscription is active on this account.');
+    } catch (err: any) {
+      // A restore that finds nothing must never remove access the server already granted.
+      try { await refreshUser(); } catch { /* non-fatal */ }
+      notify('Restore Purchases', err?.message || 'No active subscription was found to restore.');
+    } finally {
+      actionInFlight.current = false;
+      setRestoring(false);
+    }
+  };
+
+  const performSwitchToAnnual = async () => {
+    if (actionInFlight.current || !user?.user_id || !accessToken || !plans.annual) return;
+    actionInFlight.current = true;
+    setSwitching(true);
+    setSubscriptionNotice('');
+    try {
+      const outcome = await switchToAnnual({
+        userId: user.user_id,
+        accessToken,
+        annualPackage: plans.annual.rcPackage,
+      });
+      try { await refreshUser(); } catch { /* non-fatal */ }
+      if (outcome.status === 'ok') {
+        setSubscriptionNotice(
+          outcome.duplicate
+            ? 'You appear to hold both plans. Open Manage Subscription and cancel the one you do not want.'
+            : 'Plan change confirmed. Your Premium access continues without interruption.',
+        );
+      } else if (outcome.status === 'already') {
+        setSubscriptionNotice('You are already on the Annual plan.');
+      } else if (outcome.status === 'pending' || outcome.status === 'error') {
+        setSubscriptionNotice(outcome.message);
+      }
+    } finally {
+      actionInFlight.current = false;
+      setSwitching(false);
+    }
+  };
+
+  const handleSwitchToAnnual = () => {
+    if (actionInFlight.current || !plans.annual) return;
+    const price = plans.annual.displayPrice;
+    Alert.alert(
+      'Switch to Annual',
+      `Switch from Monthly to Annual (${price}/year)? Apple handles the change and you keep Premium throughout. You will not be charged for both plans.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Switch', onPress: performSwitchToAnnual },
+      ],
+    );
   };
 
   // STRIPE DISABLED - Google Play submission - do not delete
@@ -231,76 +417,9 @@ export default function AccountScreen() {
     );
   };
 
-  const getSubscriptionBadge = () => {
-    if (!user) return null;
-
-    const state = user.entitlement_state || 'FREE_TIER';
-    if (state === 'TRIAL_ACTIVE') {
-      return { label: 'TRIAL_ACTIVE', color: '#eab308', bgColor: '#422006' };
-    }
-    if (state === 'SUBSCRIPTION_ACTIVE') {
-      return { label: 'SUBSCRIPTION_ACTIVE', color: '#22c55e', bgColor: '#14532d' };
-    }
-    if (state === 'EXPIRED') {
-      return { label: 'EXPIRED', color: '#f97316', bgColor: '#3f1d08' };
-    }
-    return { label: 'FREE_TIER', color: '#6b7280', bgColor: '#27272a' };
-  };
-
-  const getEntitlementView = () => {
-    if (!user) {
-      return {
-        state: 'FREE_TIER',
-        planLabel: 'No Active Access',
-        statusLabel: 'Blocked',
-        featuresLabel: 'Subscribe to use RouteCast features',
-        statusColor: '#f97316',
-      };
-    }
-
-    const state = user.entitlement_state || 'FREE_TIER';
-    if (state === 'TRIAL_ACTIVE') {
-      return {
-        state,
-        planLabel: '7-Day Full Access Trial',
-        statusLabel: 'Active',
-        featuresLabel: 'All RouteCast features enabled',
-        statusColor: '#eab308',
-      };
-    }
-
-    if (state === 'SUBSCRIPTION_ACTIVE') {
-      const isYearly = user.subscription_plan === 'yearly';
-      return {
-        state,
-        planLabel: isYearly ? 'Premium Annual' : 'Premium Monthly',
-        statusLabel: 'Active',
-        featuresLabel: 'All RouteCast features enabled',
-        statusColor: '#22c55e',
-      };
-    }
-
-    if (state === 'EXPIRED') {
-      return {
-        state,
-        planLabel: 'Trial/Subscription Ended',
-        statusLabel: 'Blocked',
-        featuresLabel: 'Subscribe to restore full feature access',
-        statusColor: '#f97316',
-      };
-    }
-
-    return {
-      state,
-      planLabel: 'No Active Access',
-      statusLabel: 'Blocked',
-      featuresLabel: 'Subscribe to use RouteCast features',
-      statusColor: '#f97316',
-    };
-  };
-
-  const badge = getSubscriptionBadge();
-  const entitlementView = getEntitlementView();
+  const view = getSubscriptionView(user);
+  const badge = user ? view.badge : null;
+  const versionLabel = getVersionLabel();
 
   const formatDate = (dateString?: string) => {
     if (!dateString) return 'N/A';
@@ -408,6 +527,9 @@ export default function AccountScreen() {
     );
   }
 
+  // Unreachable in practice (handled above); narrows `user` for the signed-in view.
+  if (!user) return null;
+
   return (
     <View style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -442,60 +564,51 @@ export default function AccountScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>SUBSCRIPTION</Text>
             <View style={styles.card}>
-              <View style={styles.cardRow}>
-                <View style={styles.cardRowLeft}>
-                  <Ionicons name="card" size={22} color="#a1a1aa" />
-                  <Text style={styles.cardRowLabel}>Plan</Text>
-                </View>
-                <Text style={styles.cardRowValue}>
-                  {entitlementView.planLabel}
-                </Text>
-              </View>
+              <InfoRow icon="card" label="Plan" value={view.planLabel} testID="plan-row" />
 
               <View style={styles.cardDivider} />
 
-              <View style={styles.cardRow}>
-                <View style={styles.cardRowLeft}>
-                  <Ionicons name="pulse" size={22} color="#a1a1aa" />
-                  <Text style={styles.cardRowLabel}>Status</Text>
-                </View>
-                <View style={styles.statusContainer}>
-                  <View style={[
-                    styles.statusDot,
-                    { backgroundColor: entitlementView.statusColor }
-                  ]} />
-                  <Text style={[
-                    styles.cardRowValue,
-                    { color: entitlementView.statusColor }
-                  ]}>
-                    {entitlementView.statusLabel}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.cardDivider} />
-              <View style={styles.cardRow}>
-                <View style={styles.cardRowLeft}>
-                  <Ionicons name="layers-outline" size={22} color="#a1a1aa" />
-                  <Text style={styles.cardRowLabel}>Features</Text>
-                </View>
-                <Text style={styles.cardRowValue}>{entitlementView.featuresLabel}</Text>
-              </View>
-
-              {user.subscription_expiration && (
-                <>
-                  <View style={styles.cardDivider} />
-                  <View style={styles.cardRow}>
-                    <View style={styles.cardRowLeft}>
-                      <Ionicons name="calendar" size={22} color="#a1a1aa" />
-                      <Text style={styles.cardRowLabel}>
-                        {entitlementView.state === 'TRIAL_ACTIVE' ? 'Trial Ends' : 'Expires'}
-                      </Text>
-                    </View>
-                    <Text style={styles.cardRowValue}>
-                      {formatDate(user.subscription_expiration)}
+              <InfoRow
+                icon="pulse"
+                label="Status"
+                testID="status-row"
+                value={
+                  <View style={styles.statusContainer}>
+                    <View style={[styles.statusDot, { backgroundColor: view.statusColor }]} />
+                    <Text style={[styles.cardRowValue, styles.cardRowValueInline, { color: view.statusColor }]}>
+                      {view.statusLabel}
                     </Text>
                   </View>
+                }
+              />
+
+              <View style={styles.cardDivider} />
+              <InfoRow icon="layers-outline" label="Features" value={view.featuresLabel} testID="features-row" />
+
+              {view.providerLabel && (
+                <>
+                  <View style={styles.cardDivider} />
+                  <InfoRow icon="storefront-outline" label="Billed Via" value={view.providerLabel} testID="billing-provider-row" />
+                </>
+              )}
+
+              {view.autoRenew && (
+                <>
+                  <View style={styles.cardDivider} />
+                  <InfoRow
+                    icon="refresh-circle-outline"
+                    label="Auto-Renew"
+                    value={view.autoRenew.label}
+                    valueColor={view.autoRenew.on ? '#22c55e' : '#f97316'}
+                    testID="auto-renew-row"
+                  />
+                </>
+              )}
+
+              {view.dateRow && (
+                <>
+                  <View style={styles.cardDivider} />
+                  <InfoRow icon="calendar" label={view.dateRow.label} value={formatDate(view.dateRow.value)} testID="renewal-date-row" />
                 </>
               )}
 
@@ -512,27 +625,149 @@ export default function AccountScreen() {
               )}
             </View>
 
-            {/* // STRIPE DISABLED - Google Play submission - do not delete */}
-            {/* Manage Subscription - only for premium Stripe users */}
-            {/**
-            {user.is_premium && user.subscription_provider === 'stripe' && (
+            {view.notices.map((notice) => (
+              <View key={notice} style={styles.noticeBox}>
+                <Ionicons name="information-circle" size={18} color="#eab308" />
+                <Text style={styles.noticeText}>{notice}</Text>
+              </View>
+            ))}
+            {!!subscriptionNotice && (
+              <View style={styles.noticeBox} data-testid="subscription-notice">
+                <Ionicons name="information-circle" size={18} color="#eab308" />
+                <Text style={styles.noticeText}>{subscriptionNotice}</Text>
+              </View>
+            )}
+
+            {isIos && (
+              <>
+                {/* Plans: store-priced, never hardcoded */}
+                {(plans.monthly || plans.annual) && (
+                  <View style={styles.plansCard} data-testid="ios-plans">
+                    {[
+                      { sku: 'monthly', name: 'Monthly', product: plans.monthly, interval: 'month' },
+                      { sku: 'annual', name: 'Annual', product: plans.annual, interval: 'year' },
+                    ].map(({ sku, name, product, interval }) => {
+                      const isCurrent =
+                        !!user.is_premium && user.subscription_provider === 'apple' &&
+                        user.subscription_plan === (sku === 'annual' ? 'yearly' : 'monthly');
+                      return (
+                        <View key={sku} style={styles.planRow}>
+                          <View style={styles.planRowText}>
+                            <Text style={styles.planRowName}>{name}</Text>
+                            {sku === 'annual' && plans.savingsPercent ? (
+                              <Text style={styles.planRowSave}>Save ~{plans.savingsPercent}% vs monthly</Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.planRowPrice}>
+                            {product ? `${product.displayPrice}/${interval}` : '—'}
+                          </Text>
+                          {isCurrent && <Text style={styles.planRowCurrent}>Current</Text>}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {isAppleSubscriber &&
+                  user.is_premium &&
+                  user.subscription_plan === 'monthly' &&
+                  !user.subscription_plan_change_pending &&
+                  !!plans.annual && (
+                    <TouchableOpacity
+                      style={[styles.upgradeButton, (switching || restoring) && styles.buttonDisabled]}
+                      onPress={handleSwitchToAnnual}
+                      disabled={switching || restoring || managing}
+                      data-testid="switch-to-annual-btn"
+                    >
+                      {switching ? (
+                        <ActivityIndicator color="#1a1a1a" size="small" />
+                      ) : (
+                        <>
+                          <Ionicons name="swap-horizontal" size={20} color="#1a1a1a" />
+                          <Text style={styles.upgradeButtonText}>
+                            Switch to Annual{plans.savingsPercent ? ` · Save ~${plans.savingsPercent}%` : ''}
+                          </Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                {!user.is_premium && (
+                  <TouchableOpacity
+                    style={styles.upgradeButton}
+                    onPress={() => router.push('/subscription')}
+                    data-testid="view-plans-btn"
+                  >
+                    <Ionicons name="star" size={20} color="#1a1a1a" />
+                    <Text style={styles.upgradeButtonText}>View Plans</Text>
+                  </TouchableOpacity>
+                )}
+
+                {isAppleSubscriber && (
+                  <TouchableOpacity
+                    style={[styles.manageButton, (managing || switching) && styles.buttonDisabled]}
+                    onPress={handleManageSubscription}
+                    disabled={managing || switching}
+                    data-testid="manage-subscription-btn"
+                  >
+                    {managing ? (
+                      <ActivityIndicator color="#eab308" size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="settings-outline" size={20} color="#eab308" />
+                        <Text style={styles.manageButtonText}>Manage Subscription</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.manageButton, (restoring || switching) && styles.buttonDisabled]}
+                  onPress={handleRestorePurchases}
+                  disabled={restoring || switching}
+                  data-testid="restore-purchases-btn"
+                >
+                  {restoring ? (
+                    <ActivityIndicator color="#eab308" size="small" />
+                  ) : (
+                    <>
+                      <Ionicons name="refresh" size={20} color="#eab308" />
+                      <Text style={styles.manageButtonText}>Restore Purchases</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </>
+            )}
+            {canSwitchAndroid && !!androidPlans.annual && (
               <TouchableOpacity
-                style={[styles.manageButton, loading && styles.buttonDisabled]}
-                onPress={handleManageSubscription}
-                disabled={loading}
-                data-testid="manage-subscription-btn"
+                style={[styles.upgradeButton, switching && styles.buttonDisabled]}
+                onPress={handleSwitchToAnnualAndroid}
+                disabled={switching}
+                data-testid="switch-to-annual-android-btn"
               >
-                {loading ? (
-                  <ActivityIndicator color="#eab308" size="small" />
+                {switching ? (
+                  <ActivityIndicator color="#1a1a1a" size="small" />
                 ) : (
                   <>
-                    <Ionicons name="settings-outline" size={20} color="#eab308" />
-                    <Text style={styles.manageButtonText}>Manage Subscription</Text>
+                    <Ionicons name="swap-horizontal" size={20} color="#1a1a1a" />
+                    <Text style={styles.upgradeButtonText}>
+                      Switch to Annual{androidPlans.savingsPercent ? ` · Save ~${androidPlans.savingsPercent}%` : ''}
+                    </Text>
                   </>
                 )}
               </TouchableOpacity>
             )}
-            */}
+
+            {isGoogleSubscriber && (
+              <TouchableOpacity
+                style={styles.manageButton}
+                onPress={handleManageGoogleSubscription}
+                data-testid="manage-google-subscription-btn"
+              >
+                <Ionicons name="settings-outline" size={20} color="#eab308" />
+                <Text style={styles.manageButtonText}>Manage Subscription</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Account Section */}
@@ -579,14 +814,12 @@ export default function AccountScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>YOUR FEATURES</Text>
             <View style={styles.card}>
-              {user.entitlements.filter(e => e !== 'ai_assistant').map((entitlement, index) => (
-                <React.Fragment key={entitlement}>
+              {featuresForUser(user).map((feature, index) => (
+                <React.Fragment key={feature}>
                   {index > 0 && <View style={styles.cardDivider} />}
                   <View style={styles.entitlementRow}>
                     <Ionicons name="checkmark-circle" size={20} color="#22c55e" />
-                    <Text style={styles.entitlementText}>
-                      {entitlement.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-                    </Text>
+                    <Text style={styles.entitlementText}>{feature}</Text>
                   </View>
                 </React.Fragment>
               ))}
@@ -594,7 +827,7 @@ export default function AccountScreen() {
           </View>
 
           {/* Error Message */}
-          {error && (
+          {!!error && (
             <View style={styles.errorContainer}>
               <Ionicons name="alert-circle" size={18} color="#ef4444" />
               <Text style={styles.errorText}>{error}</Text>
@@ -634,7 +867,7 @@ export default function AccountScreen() {
               </>
             )}
           </TouchableOpacity>
-          <Text style={styles.buildLabel}>v1.0.166 (build 9)</Text>
+          {!!versionLabel && <Text style={styles.buildLabel}>{versionLabel}</Text>}
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -716,20 +949,30 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 4,
+    gap: 8,
   },
   cardRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    flexShrink: 0,
   },
   cardRowLabel: {
     color: '#a1a1aa',
     fontSize: 14,
   },
+  // Long values (e.g. the Features text) wrap on the right instead of running
+  // under the label: the value shrinks and right-aligns, the label never does.
   cardRowValue: {
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '500',
+    flexShrink: 1,
+    textAlign: 'right',
+    marginLeft: 12,
+  },
+  cardRowValueInline: {
+    marginLeft: 0,
   },
   cardDivider: {
     height: 1,
@@ -740,6 +983,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   statusDot: {
     width: 8,
@@ -789,6 +1033,57 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: {
     opacity: 0.7,
+  },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#422006',
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 12,
+  },
+  noticeText: {
+    color: '#fde68a',
+    fontSize: 13,
+    flex: 1,
+  },
+  plansCard: {
+    backgroundColor: '#27272a',
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 12,
+    gap: 12,
+  },
+  planRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  planRowText: {
+    flex: 1,
+  },
+  planRowName: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  planRowSave: {
+    color: '#22c55e',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  planRowPrice: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  planRowCurrent: {
+    color: '#eab308',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
   manageButtonText: {
     color: '#eab308',

@@ -178,6 +178,7 @@ export default function ForgotPasswordScreen() {
               {/* Back to Login */}
               <TouchableOpacity
                 style={styles.loginLink}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 onPress={() => router.push('/login')}
               >
                 <Ionicons name="arrow-back" size={16} color="#a1a1aa" />

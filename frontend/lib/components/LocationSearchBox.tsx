@@ -92,7 +92,7 @@ export default function LocationSearchBox({
             <>
               <Ionicons name="location" size={13} color={accentColor} />
               <Text style={[styles.chipText, { color: accentColor }]} numberOfLines={1}>{locationLabel}</Text>
-              <TouchableOpacity onPress={clearManualLocation} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <TouchableOpacity onPress={clearManualLocation} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
                 <Ionicons name="close-circle" size={15} color="#6b7280" />
               </TouchableOpacity>
             </>
@@ -115,6 +115,7 @@ export default function LocationSearchBox({
           style={[styles.gpsBtn, { borderColor: accentColor + '50', backgroundColor: accentColor + '15' }]}
           onPress={triggerGps}
           disabled={locationLoading}
+          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
         >
           {locationLoading ? (
             <ActivityIndicator size="small" color={accentColor} />

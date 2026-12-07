@@ -84,14 +84,24 @@ export function verifySuccessHandoffUrl(email?: string): string {
 export function verifySuccessRoute({
   isWeb,
   email,
+  isIos = false,
 }: {
   isWeb: boolean;
   email?: string;
+  isIos?: boolean;
 }): string {
   if (isWeb) {
     return verifySuccessHandoffUrl(email);
   }
-  // Native: take the user directly to the subscription screen so they can
+  // iOS purchases are tied to the signed-in account (RevenueCat app user id), and a
+  // freshly verified user has no session yet, so send them to sign in first. The
+  // login screen shows the verified banner and continues to the paywall afterwards.
+  if (isIos) {
+    const query = ['verified=1'];
+    if (email) query.push(`email=${encodeURIComponent(email)}`);
+    return `/login?${query.join('&')}`;
+  }
+  // Android: take the user directly to the subscription screen so they can
   // start a Google Play trial/subscription immediately after verification.
   // They are not yet logged in at this point — the subscription screen handles
   // the unauthenticated case (saves the pending purchase and routes to /login).

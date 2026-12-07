@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,8 +11,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, router } from 'expo-router';
 import axios from 'axios';
-import { Platform, Linking } from 'react-native';
+import { Platform, Linking, AppState } from 'react-native';
 import { verifySuccessRoute } from './routing/billingGuards';
+import { useAuth } from '../contexts/AuthContext';
+import { buildUrl } from './apiConfig';
+import {
+  fetchVerificationStatus,
+  startVerificationPolling,
+  verifiedDestination,
+} from './utils/verificationStatus';
+import { clearPendingVerification, loadPendingVerification, PendingVerification } from './utils/pendingVerification';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -32,13 +40,29 @@ export default function VerifyEmailScreen() {
     verified: verifiedParam,
     error: errorParam,
     email: emailParam,
+    poll: pollParam,
   } = useLocalSearchParams<{
     token?: string;
     t?: string;
     verified?: string;
     error?: string;
     email?: string;
+    poll?: string;
   }>();
+  const { accessToken, refreshUser } = useAuth();
+  const isIos = Platform.OS === 'ios';
+
+  // If the app was relaunched while the user verified on another device, the navigation params are
+  // gone; the signup poll token and email were remembered so verification is still detected.
+  const [storedPending, setStoredPending] = useState<PendingVerification | null>(null);
+  useEffect(() => {
+    if (pollParam) return;
+    let active = true;
+    loadPendingVerification().then((p) => { if (active) setStoredPending(p); });
+    return () => { active = false; };
+  }, [pollParam]);
+  const activePoll = pollParam || storedPending?.poll || '';
+  const activeEmail = emailParam || storedPending?.email || '';
 
   const token = tokenParam || tParam;
 
@@ -63,13 +87,13 @@ export default function VerifyEmailScreen() {
     // the website is informational only — no login path exists on web.
     if (Platform.OS === 'web') return;
 
-    const next = verifySuccessRoute({ isWeb: false, email: emailParam });
+    const next = verifySuccessRoute({ isWeb: false, isIos, email: emailParam });
     const timer = setTimeout(() => {
       router.replace(next);
     }, 400);
 
     return () => clearTimeout(timer);
-  }, [verifiedParam, token, errorParam, emailParam]);
+  }, [verifiedParam, token, errorParam, emailParam, isIos]);
 
   // ── MODE 1: Token present → call backend verify endpoint directly ──────
   useEffect(() => {
@@ -93,7 +117,7 @@ export default function VerifyEmailScreen() {
         if (Platform.OS !== 'web') {
           setTimeout(() => {
             if (!cancelled) {
-              const next = verifySuccessRoute({ isWeb: false, email: response.data?.email });
+              const next = verifySuccessRoute({ isWeb: false, isIos, email: response.data?.email });
               router.replace(next);
             }
           }, 1200);
@@ -114,7 +138,71 @@ export default function VerifyEmailScreen() {
     return () => {
       cancelled = true;
     };
-  }, [token, emailParam]);
+  }, [token, emailParam, isIos]);
+
+  // ── Native: automatic verification detection + manual fallback ────────────
+  // Applies to the "Check Your Email" screen only (no token / error / verified param).
+  const waitingForVerification = Platform.OS !== 'web' && !token && !errorParam && verifiedParam !== '1';
+  const [checkingVerified, setCheckingVerified] = useState(false);
+  const [notVerifiedYet, setNotVerifiedYet] = useState(false);
+  const redirected = useRef(false);
+
+  // True once the account is verified. Prefers the signup poll token; a signed-in
+  // user (arriving from Account > Verify) is checked through their own session.
+  const checkVerified = useCallback(async (): Promise<boolean> => {
+    if (activePoll) return fetchVerificationStatus(activePoll);
+    if (accessToken) {
+      try {
+        const res = await axios.get(buildUrl('auth/me'), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          timeout: 8000,
+        });
+        return res.data?.email_verified === true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }, [activePoll, accessToken]);
+
+  const goAfterVerified = useCallback(() => {
+    if (redirected.current) return;
+    redirected.current = true;
+    clearPendingVerification();
+    if (accessToken) refreshUser().catch(() => {});
+    router.replace(verifiedDestination({ isIos, hasSession: !!accessToken, email: activeEmail }) as any);
+  }, [accessToken, activeEmail, isIos, refreshUser]);
+
+  useEffect(() => {
+    if (!waitingForVerification || (!activePoll && !accessToken)) return undefined;
+    const stop = startVerificationPolling({ check: checkVerified, onVerified: goAfterVerified });
+    // Returning from the mail app: check straight away instead of waiting for the next tick.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkVerified().then((ok) => ok && goAfterVerified());
+    });
+    return () => {
+      stop();
+      sub.remove();
+    };
+  }, [waitingForVerification, activePoll, accessToken, checkVerified, goAfterVerified]);
+
+  const handleIveVerified = async () => {
+    if (checkingVerified) return;
+    setCheckingVerified(true);
+    setNotVerifiedYet(false);
+    try {
+      if (!activePoll && !accessToken) {
+        // Nothing to check against (screen reopened without its signup context):
+        // sign-in is the reliable path, and it reflects the verified state.
+        router.replace((activeEmail ? `/login?email=${encodeURIComponent(activeEmail)}` : '/login') as any);
+        return;
+      }
+      if (await checkVerified()) goAfterVerified();
+      else setNotVerifiedYet(true);
+    } finally {
+      setCheckingVerified(false);
+    }
+  };
 
   // Countdown timer for resend cooldown
   useEffect(() => {
@@ -405,6 +493,31 @@ export default function VerifyEmailScreen() {
             )}
           </TouchableOpacity>
 
+          {waitingForVerification && (
+            <>
+              <TouchableOpacity
+                style={[styles.verifiedButton, checkingVerified && styles.resendButtonDisabled]}
+                onPress={handleIveVerified}
+                disabled={checkingVerified}
+                data-testid="verified-email-btn"
+              >
+                {checkingVerified ? (
+                  <ActivityIndicator color="#1a1a1a" size="small" />
+                ) : (
+                  <Text style={styles.verifiedButtonText}>I've Verified My Email</Text>
+                )}
+              </TouchableOpacity>
+              {notVerifiedYet && (
+                <View style={styles.errorContainer}>
+                  <Ionicons name="alert-circle" size={18} color="#ef4444" />
+                  <Text style={styles.errorText}>
+                    We haven't seen your verification yet. Open the link in the email, then try again.
+                  </Text>
+                </View>
+              )}
+            </>
+          )}
+
           {/* Help Text */}
           <Text style={styles.helpText}>
             Didn't receive the email? Check your spam folder or try resending.
@@ -526,6 +639,21 @@ const styles = StyleSheet.create({
     borderColor: '#eab308',
     width: '100%',
     marginBottom: 12,
+  },
+  verifiedButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#eab308',
+    borderRadius: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    width: '100%',
+    marginBottom: 12,
+  },
+  verifiedButtonText: {
+    color: '#1a1a1a',
+    fontSize: 14,
+    fontWeight: '700',
   },
   resendButtonDisabled: {
     borderColor: '#52525b',

@@ -16,6 +16,22 @@ describe('billingGuards', () => {
       expect(verifySuccessRoute({ isWeb: false, email: 'user@example.com' }))
         .toBe('/subscription');
     });
+
+    it('Android keeps the subscription redirect even when isIos is explicitly false', () => {
+      expect(verifySuccessRoute({ isWeb: false, isIos: false, email: 'user@example.com' }))
+        .toBe('/subscription');
+    });
+
+    it('sends iPhone users to sign in first (RevenueCat purchases need an account session)', () => {
+      expect(verifySuccessRoute({ isWeb: false, isIos: true, email: 'user@example.com' }))
+        .toBe('/login?verified=1&email=user%40example.com');
+      expect(verifySuccessRoute({ isWeb: false, isIos: true })).toBe('/login?verified=1');
+    });
+
+    it('web handoff is unchanged by the iOS option', () => {
+      expect(verifySuccessRoute({ isWeb: true, isIos: true, email: 'user@example.com' }))
+        .toBe('routecast2://login?verified=1&email=user%40example.com');
+    });
   });
 
   describe('hasActiveSubscription', () => {

@@ -2,6 +2,8 @@ import React, { useCallback, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
 import { useFocusEffect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import {
   loadNotificationHistory,
   markNotificationHistoryViewed,
@@ -15,6 +17,7 @@ function formatTime(ts: number): string {
 }
 
 export default function NotificationHistoryScreen() {
+  const insets = useSafeAreaInsets();
   const [items, setItems] = useState<NotificationEntry[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -39,9 +42,9 @@ export default function NotificationHistoryScreen() {
   }, []);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: headerTopPadding(insets.top, 16) }]}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Go back">
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.title}>Notifications</Text>
@@ -53,7 +56,7 @@ export default function NotificationHistoryScreen() {
         data={items}
         keyExtractor={(item) => item.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor="#fff" />}
-        contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+        contentContainerStyle={[items.length === 0 ? styles.emptyContainer : null, { paddingBottom: insets.bottom + 16 }]}
         ListEmptyComponent={<Text style={styles.emptyText}>No notifications yet.</Text>}
         renderItem={({ item }) => (
           <TouchableOpacity
@@ -83,9 +86,9 @@ export default function NotificationHistoryScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0a0a0a', paddingHorizontal: 16, paddingTop: 48 },
   header: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  backButton: { padding: 8, marginRight: 8 },
+  backButton: { padding: 8, marginRight: 8, minHeight: MIN_TOUCH_TARGET, minWidth: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   title: { color: '#fff', fontSize: 20, fontWeight: '700', flex: 1 },
-  clearButton: { padding: 8 },
+  clearButton: { padding: 8, minHeight: MIN_TOUCH_TARGET, minWidth: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: '#111', borderRadius: 12, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#1f1f1f' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   cardTitle: { color: '#fff', fontSize: 16, fontWeight: '600' },

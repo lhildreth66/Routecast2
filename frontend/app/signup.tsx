@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { savePendingVerification } from './utils/pendingVerification';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function SignupScreen() {
@@ -75,7 +76,14 @@ export default function SignupScreen() {
     setLoading(false);
 
     if (result.success) {
-      router.replace({ pathname: '/verify-email', params: { email: email.trim() } });
+      if (result.verificationPollToken) await savePendingVerification(email.trim(), result.verificationPollToken);
+      router.replace({
+        pathname: '/verify-email',
+        params: {
+          email: email.trim(),
+          ...(result.verificationPollToken ? { poll: result.verificationPollToken } : {}),
+        },
+      });
     } else {
       setError(result.error || 'Signup failed');
     }
@@ -169,6 +177,7 @@ export default function SignupScreen() {
                   <TouchableOpacity
                     onPress={() => setShowPassword(!showPassword)}
                     style={styles.eyeButton}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   >
                     <Ionicons
                       name={showPassword ? 'eye-off-outline' : 'eye-outline'}

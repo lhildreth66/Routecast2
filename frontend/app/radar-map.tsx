@@ -8,6 +8,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { headerTopPadding, MIN_TOUCH_TARGET, TOUCH_SLOP } from './utils/safeArea';
 import { WebView } from 'react-native-webview';
 import { router } from 'expo-router';
 
@@ -96,6 +97,17 @@ export default function RadarMapScreen() {
   const generateMapHTML = () => {
     const alertsJSON = JSON.stringify(alerts);
     const userLoc = userLocation ? JSON.stringify(userLocation) : 'null';
+
+    // Android-only: CARTO's anonymous basemap tiles have been showing an
+    // "API KEY REQUIRED" watermark on Android. Use Esri's no-key dark basemap
+    // for Android only; iOS/web keep the original CARTO URL unchanged.
+    const baseTileUrl = Platform.OS === 'android'
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+    const baseTileAttribution = Platform.OS === 'android'
+      ? '&copy; Esri &mdash; Source: Esri, HERE, Garmin'
+      : '&copy; OpenStreetMap, &copy; CARTO';
+    const baseTileSubdomains = Platform.OS === 'android' ? '' : 'abcd';
 
     return `
 <!DOCTYPE html>
@@ -248,9 +260,9 @@ export default function RadarMapScreen() {
       console.log('Map initialized');
       
       // Add dark base layer
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap, &copy; CARTO',
-        subdomains: 'abcd',
+      L.tileLayer('${baseTileUrl}', {
+        attribution: '${baseTileAttribution}',
+        subdomains: '${baseTileSubdomains}',
         maxZoom: 20
       }).addTo(map);
       
@@ -374,12 +386,12 @@ export default function RadarMapScreen() {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-          <TouchableOpacity onPress={goHome}>
+        <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+          <TouchableOpacity onPress={goHome} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Weather Radar</Text>
-          <View style={{ width: 24 }} />
+          <View style={{ width: MIN_TOUCH_TARGET }} />
         </View>
         <View style={styles.loadingContent}>
           <ActivityIndicator size="large" color="#eab308" />
@@ -392,12 +404,12 @@ export default function RadarMapScreen() {
   if (error) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-          <TouchableOpacity onPress={goHome}>
+        <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+          <TouchableOpacity onPress={goHome} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Weather Radar</Text>
-          <View style={{ width: 24 }} />
+          <View style={{ width: MIN_TOUCH_TARGET }} />
         </View>
         <View style={styles.errorContainer}>
           <Ionicons name="alert-circle" size={48} color="#ef4444" />
@@ -412,12 +424,12 @@ export default function RadarMapScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: (Platform.OS === 'ios' ? insets.top + 24 : 16) }]}>
-        <TouchableOpacity onPress={goHome}>
+      <View style={[styles.header, { paddingTop: headerTopPadding(insets.top, 24) }]}>
+        <TouchableOpacity onPress={goHome} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={24} color="#e4e4e7" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Weather Radar & Alerts</Text>
-        <TouchableOpacity onPress={loadData}>
+        <TouchableOpacity onPress={loadData} style={styles.headerBtn} hitSlop={TOUCH_SLOP} accessibilityRole="button" accessibilityLabel="Refresh radar">
           <Ionicons name="refresh" size={22} color="#eab308" />
         </TouchableOpacity>
       </View>
@@ -487,7 +499,7 @@ export default function RadarMapScreen() {
         />
       )}
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: insets.bottom + 8 }]}>
         <Text style={styles.footerText}>
           🌧️ Radar {alerts.length > 0 ? `& ${alerts.length} active alert${alerts.length !== 1 ? 's' : ''}` : '(alerts unavailable)'} • {API_BASE ? 'Live NWS data' : 'Limited mode - backend not connected'}
         </Text>
@@ -519,6 +531,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#27272a',
     backgroundColor: '#18181b',
+  },
+  headerBtn: {
+    minWidth: MIN_TOUCH_TARGET,
+    minHeight: MIN_TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 18,

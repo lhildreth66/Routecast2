@@ -83,14 +83,16 @@ class TestCellBarsProbability:
         """Probability range maps to correct bar estimate."""
         # Create scenario with approximate probability
         # Using distance to reach desired prob range
+        # Thresholds (d7d3ee5a): >=0.65 3+, >=0.45 2-3, >=0.22 1-2, else none.
+        # With att and no terrain, prob = 1 - 0.15*sqrt(km): 0km=1.0, 8km=0.576, 20km=0.329, 40km=0.051
         if probability >= 0.9:
             distance = 0
         elif probability >= 0.7:
-            distance = 3
-        elif probability >= 0.4:
             distance = 8
+        elif probability >= 0.4:
+            distance = 20
         else:
-            distance = 25
+            distance = 40
         result = cell_bars_probability("att", distance, 0)
         assert result.bar_estimate == expect_bars
 
