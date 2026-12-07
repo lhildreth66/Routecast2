@@ -42,7 +42,7 @@ class PublishingTests(unittest.TestCase):
             self.assertIn("Connect YouTube",p.render_youtube())
             body=dashboard.render_portfolio()
             self.assertIn(b"Amazon KDP Publishing",body)
-            self.assertIn(b"Boparoo Buddies",body)
+            self.assertIn(b"YouTube Channel Analytics",body)
 
     def youtube_responses(self):
         return [
@@ -91,6 +91,36 @@ class PublishingTests(unittest.TestCase):
             self.assertIn("YouTube reports unavailable",result)
             self.assertNotIn("Lifetime channel views",result)
             self.assertEqual(api.call_count,3)
+
+    def test_new_channels_registered_and_missing_reports_visible(self):
+        with patch.dict("os.environ", {}, clear=True):
+            page=p.render_youtube("30","unfortunately-alive")
+            self.assertIn("@UnfortunatelyAliveStories",page)
+            self.assertIn("Travel Nursing Secrets",page)
+            self.assertIn("RouteCast Weather",page)
+            self.assertIn("not connected",page)
+            kdp=p.render_kdp()
+            self.assertIn("KDP data not imported",kdp)
+            self.assertIn("Eli",kdp)
+            self.assertIn("Before You Sign That Travel Nurse Contract",kdp)
+
+    def test_separate_channel_identity_and_cache(self):
+        env={"YOUTUBE_TRAVEL_NURSING_CLIENT_ID":"id","YOUTUBE_TRAVEL_NURSING_CLIENT_SECRET":"secret",
+             "YOUTUBE_TRAVEL_NURSING_REFRESH_TOKEN":"token","YOUTUBE_TRAVEL_NURSING_CHANNEL_ID":"nursing"}
+        responses=[
+            {"items":[{"id":"nursing","snippet":{"title":"Travel Nursing Secrets"},"statistics":{"viewCount":"5"}}]},
+            {"rows":[[5,0,0,0,0,0,0]]}, {}, {}
+        ]
+        with patch.dict("os.environ",env,clear=True),patch.object(p,"refresh_token",return_value="test") as token,patch.object(p,"api",side_effect=responses):
+            d=p.youtube_report("30","travel-nursing")
+            self.assertEqual(d["channel"]["id"],"nursing")
+            self.assertIsNone(p.youtube_report("30","boparoo"))
+            self.assertEqual(p.youtube_report("30","travel-nursing")["totals"]["views"],5)
+            token.assert_called_once_with("travel-nursing")
+        p.CACHE.clear()
+        with patch.dict("os.environ",dict(env,YOUTUBE_TRAVEL_NURSING_CHANNEL_ID="different"),clear=True),patch.object(p,"refresh_token",return_value="test"),patch.object(p,"api",return_value=responses[0]):
+            with self.assertRaises(ValueError):
+                p.youtube_report("30","travel-nursing")
 
     def test_youtube_missing_like_count_is_not_zero(self):
         responses=self.youtube_responses()
