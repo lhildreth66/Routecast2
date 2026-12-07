@@ -401,11 +401,15 @@ def render_kdp(csrf=""):
 def portfolio_snapshot(product):
     with LOCK:
         if product=="youtube-content":
-            e=CACHE.get(("youtube",DEFAULT_CHANNEL,"30"))
-            if e and monotonic()-e[0]<300:
-                t=e[1]["totals"]
-                return [(label,str(t[key])) for label,key in (("Views · 30 days","views"),("Watch minutes · 30 days","estimatedMinutesWatched")) if key in t],["YouTube Analytics"]
-            return [],["YouTube Analytics"] if any(configured_youtube(key) for key in YOUTUBE_CHANNELS) else []
+            metrics, sources = [], []
+            for key, (label, handle, prefix) in YOUTUBE_CHANNELS.items():
+                if not configured_youtube(key):
+                    continue
+                sources.append(label)
+                e=CACHE.get(("youtube",key,"30"))
+                if e and monotonic()-e[0]<300 and "views" in e[1]["totals"]:
+                    metrics.append((label+" views · 30 days",str(e[1]["totals"]["views"])))
+            return metrics,sources
         e=CACHE.get("kdp")
         if e and monotonic()-e[0]<300:
             reports=e[1]; books,daily,markets,amounts=kdp_summary(reports)
