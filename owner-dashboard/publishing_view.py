@@ -348,7 +348,9 @@ def save_kdp(report):
         raise ValueError("Report too large for storage")
     with LOCK, MongoClient(os.environ["KDP_MONGO_URI"],serverSelectionTimeoutMS=3000,connectTimeoutMS=3000,socketTimeoutMS=5000) as client:
         coll=kdp_collection(client)
-        previous=coll.find_one({"_id":report["kind"]},{"start":1,"end":1})
+        previous=coll.find_one({"_id":report["kind"]},{"start":1,"end":1,"rows":{"$slice":1}})
+        if previous and previous.get("rows") and report.get("empty_estimator"):
+            raise ValueError("Empty estimator cannot replace a previously populated report")
         if previous and (report["start"]>previous["start"] or report["end"]<previous["end"]):
             raise ValueError("New export must cover the complete previously imported date range")
         coll.replace_one({"_id":report["kind"]},dict(report,_id=report["kind"]),upsert=True)
