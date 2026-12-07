@@ -36,7 +36,7 @@ CACHE = {}
 LOCK = Lock()
 MAX_UPLOAD = 8 * 1024 * 1024
 PERIODS = {"7": 7, "30": 30, "90": 90, "365": 365}
-SHEETS = {"orders": {"orders", "orders report"},
+SHEETS = {"orders": {"orders", "orders report", "orders processed"},
           "royalties": {"paperback royalty", "paperback royalties", "royalties estimator", "royalties"}}
 
 def esc(v):
@@ -210,6 +210,25 @@ def render_youtube(period="30", channel_key=DEFAULT_CHANNEL):
 def normalized(v):
     return re.sub(r"[^a-z0-9]+"," ",str(v or "").lower()).strip()
 
+# KDP's empty Royalties Estimator workbook contains only these nine headings.
+# Match the full workbook signature, not arbitrary blank or single-column files.
+EMPTY_ESTIMATOR = {
+    "report definitions": "Report", "summary": "Date",
+    "combined sales": "Royalty Date", "ebook royalty": "Royalty Date",
+    "paperback royalty": "Royalty Date", "hardcover royalty": "Royalty Date",
+    "orders processed": "Date", "ebook orders placed": "Date", "kenp": "Date",
+}
+
+def empty_estimator(wb):
+    sheets = {normalized(s): s for s in wb.sheetnames}
+    if len(wb.sheetnames) != len(EMPTY_ESTIMATOR) or sheets.keys() != EMPTY_ESTIMATOR.keys():
+        return False
+    for name, heading in EMPTY_ESTIMATOR.items():
+        ws = wb[sheets[name]]
+        if ws.max_row != 1 or ws.max_column != 1 or ws.cell(1, 1).value != heading:
+            return False
+    return True
+
 def source_rows(raw, filename, kind):
     if not raw or len(raw)>MAX_UPLOAD:
         raise ValueError("Report exceeds size limit or is empty")
@@ -222,6 +241,9 @@ def source_rows(raw, filename, kind):
             raise ValueError("Workbook too large")
     wb=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
     try:
+        if empty_estimator(wb):
+            # None is reserved for a recognized empty estimator workbook.
+            return None
         matches=[s for s in wb.sheetnames if normalized(s) in SHEETS[kind]]
         if len(matches)!=1:
             if len(wb.sheetnames)!=1:
@@ -257,6 +279,10 @@ def parse_report(raw, filename, kind, start, end):
     if start>end or end>date.today() or (end-start).days>3660:
         raise ValueError("Invalid report coverage")
     rows=source_rows(raw,filename,kind)
+    if rows is None:
+        return {"kind":kind,"start":start.isoformat(),"end":end.isoformat(),"rows":[],
+                "stamp":datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "empty_estimator":True}
     aliases={"title":("title","book title"),"asin":("asin","asin isbn","isbn"),
              "marketplace":("marketplace",),"day":("date","order date","royalty date"),
              "paid":("paid units",),"free":("free units",),
@@ -376,14 +402,14 @@ def render_kdp(csrf=""):
     if not orders or not royalties:
         missing = " and ".join(label for label, report in (("orders",orders),("royalties",royalties)) if not report)
         registered += panel("KDP data not imported", '<p>Missing '+esc(missing)+' report. No live KDP feed is connected; dashes do not mean zero sales. <a href="https://kdpreports.amazon.com/" target="_blank" rel="noopener noreferrer">Open KDP Reports</a> to download your original reports, then import below.</p>')
-    cards='<div class="kpis">'+tile("Paid orders",sum(daily.values()) if orders else "—","Imported order report coverage")+tile("Net units sold",sum(b["net"] for b in books.values()) if royalties else "—","Imported royalty report coverage")+tile("Reported royalties",money(currencies),"Currencies kept separate; not payouts")+'</div>'
-    coverage="".join('<p>'+esc(k.title())+': '+esc(r["start"])+' to '+esc(r["end"])+' · imported '+esc(r["stamp"])+'</p>' for k,r in reports.items())
+    cards='<div class="kpis">'+tile("Paid orders",sum(daily.values()) if orders else "—","Imported order report coverage")+tile("Net units sold",sum(b["net"] for b in books.values()) if royalties else "—","Imported royalty report coverage")+tile("Reported royalties",money(currencies) if currencies else ("0 (no royalty rows)" if royalties else "—"),"Currencies kept separate; not payouts")+'</div>'
+    coverage="".join('<p>'+esc(k.title())+': '+esc(r["start"])+' to '+esc(r["end"])+' · imported '+esc(r["stamp"])+(' · Empty KDP estimator; date coverage declared by owner, not embedded in workbook.' if r.get("empty_estimator") else '')+'</p>' for k,r in reports.items())
     form=""
     if kdp_configured() and csrf:
         form='<form method="post" action="/apps/amazon-kdp/import" enctype="multipart/form-data"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><p><label>Report <select name="kind"><option value="orders">Orders report</option><option value="royalties">Paperback royalty report</option></select></label></p><p><label>Export start <input type="date" name="start" required></label> <label>Export end <input type="date" name="end" required></label></p><p><input type="file" name="file" accept=".csv,.xlsx" required></p><button class="refresh" type="submit">Import KDP report</button></form>'
     else:
         form='<p>Configure dedicated persistent KDP storage before importing.</p>'
-    instructions='<p>Export the complete history for all titles and marketplaces from Amazon KDP. Upload the original Orders report and a separate paperback royalty report. Each import replaces its previous full snapshot, rather than adding duplicate sales. Export date ranges must encompass prior coverage. Verify that both reports have matching coverage before comparing units. Amazon reports shipped print books, not pending orders. No live API is connected.</p>'
+    instructions='<p>Export the complete history for all titles and marketplaces from Amazon KDP. Upload the original Orders report and a separate paperback royalty report. A recognized empty Royalties Estimator workbook may be imported for both types using the same file; enter the actual export date range and only use a complete all-books, all-marketplaces export. Each import replaces its previous full snapshot, rather than adding duplicate sales. Export date ranges must encompass prior coverage. Verify that both reports have matching coverage before comparing units. Amazon reports shipped print books, not pending orders. No live API is connected.</p>'
     months=defaultdict(int)
     for day,count in daily.items():
         months[day[:7]]+=count
