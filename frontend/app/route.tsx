@@ -198,17 +198,17 @@ const generateRadarMapHtml = (centerLat: number, centerLon: number): string => {
   const usLat = Math.max(25, Math.min(48, centerLat));
   const usLon = Math.max(-124, Math.min(-68, centerLon));
 
-  // Android-only: CARTO's anonymous basemap tiles have been showing an
-  // "API KEY REQUIRED" watermark on Android. Use Esri's no-key light basemap
-  // for Android only; iOS/web keep the original CARTO URL unchanged.
-  const baseTileUrl = Platform.OS === 'android'
+  // CARTO's anonymous basemap tiles now return an "API KEY REQUIRED" placeholder image (HTTP 200)
+  // to every client, so native builds (Android and iOS) use Esri's no-key light basemap. Web keeps
+  // the original CARTO URL unchanged. Guarded by __tests__/radarBasemap.test.ts.
+  const baseTileUrl = Platform.OS !== 'web'
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
     : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
 
-  // Android-only: the Esri Base layer alone has very faint state borders and
-  // no city/highway labels. Esri's companion "Reference" layer is designed to
-  // sit above thematic content (our radar) and adds boundaries + labels back in.
-  const referenceTileUrl = Platform.OS === 'android'
+  // The Esri Base layer alone has very faint state borders and no city/highway labels.
+  // Esri's companion "Reference" layer is designed to sit above thematic content (our radar)
+  // and adds boundaries + labels back in, so it is paired with the Esri base on native.
+  const referenceTileUrl = Platform.OS !== 'web'
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
     : '';
 
