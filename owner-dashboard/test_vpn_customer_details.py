@@ -134,6 +134,26 @@ class VPNCustomerPageTests(unittest.TestCase):
             self.assertIn(text, page)
         self.assertIn("Not recorded", page)  # the account with no recorded dates is not given invented ones
 
+    def test_country_summary_sorting_and_unknown(self):
+        users = [
+            store(email="a@gmail.com", name="Saudi", customer_country_code="SA", customer_country_source="revenuecat_last_seen"),
+            account("b@gmail.com", name="Georgia customer", customer_country_code="GE", customer_country_source="revenuecat_last_seen"),
+            account("c@gmail.com", name="No location", customer_country_code="US"),
+            store(email="d@example.com", customer_country_code="SA", customer_country_source="revenuecat_last_seen"),
+        ]
+        with patch.object(vc, "country_names", return_value={"SA": "Saudi Arabia", "GE": "Georgia", "US": "United States"}):
+            groups = vc.summarize_geography(users, NOW)
+            self.assertEqual(sum(g["total"] for g in groups), 3)
+            self.assertEqual(groups[-1]["country"], "Unknown")
+            self.assertEqual(next(g for g in groups if g["country"] == "Saudi Arabia")[vc.PAID], 1)
+            page = self.render(users, "customer_country_code", "asc")
+            self.assertIn("Customer geography", page)
+            self.assertIn("Country (approx.)", page)
+            self.assertIn("<td>Saudi Arabia</td>", page)
+            self.assertLess(page.index("Georgia customer</td>"), page.index("Saudi</td>"))
+            self.assertLess(page.index("Saudi</td>"), page.index("No location</td>"))
+            self.assertIn("2 of 3 genuine customers", page)
+
     def test_status_column_uses_the_required_labels(self):
         page = self.render([store(email="a@gmail.com"), account("b@gmail.com"), account("c@example.com")])
         for label in ("Paid", "Registered – No Subscription", "Test / reviewer"):

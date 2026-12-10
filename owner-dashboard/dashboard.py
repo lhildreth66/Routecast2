@@ -134,6 +134,7 @@ VPN_CUSTOMER_COLUMNS = {
     "subscription_expiration": "Expiration (ET)",
     "subscription_plan": "Plan",
     "subscription_provider": "Billing platform",
+    "customer_country_code": "Country (approx.)",
 }
 VPN_CUSTOMER_COLUMNS["created_at"] = "Registered (ET)"
 
@@ -172,6 +173,33 @@ def render_vpn_summary(accounts, total):
             '(sandbox subscriptions, reserved test domains and addresses in VPN_TEST_ACCOUNT_EMAILS), which stay listed in the table. '
             'Paid means an active Google Play or Apple subscription recorded as production; accounts that cannot be verified are '
             f'shown as Needs Verification. Active access is not independently confirmed payment.{note}</p>')
+
+
+def render_vpn_geography(accounts, total):
+    groups = vpn_customers.summarize_geography(accounts)
+    rows = "".join(
+        "<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in (
+            g["country"], g["total"], g[vpn_customers.PAID], g[vpn_customers.TRIALING],
+            g[vpn_customers.NO_SUBSCRIPTION], g[vpn_customers.EXPIRED],
+            g[vpn_customers.COMPLIMENTARY], g[vpn_customers.NEEDS_VERIFICATION]
+        )) + "</tr>" for g in groups
+    )
+    known = sum(g["total"] for g in groups if g["country"] != "Unknown")
+    genuine = sum(g["total"] for g in groups)
+    coverage = f"{known:,} of {genuine:,} genuine customers have a recorded country."
+    if len(accounts) < total:
+        coverage += " Some account pages are missing; totals are incomplete."
+    return (
+        '<section class="card"><h2>Customer geography</h2>'
+        '<p>' + coverage + ' Source: RevenueCat last-seen country, not verified home or billing country. '
+        'Known tests are excluded. No IP or GPS collected for this report. '
+        'State, city, revenue and advertising attribution are not available from these account fields.</p>'
+        '<div class="table" role="region" aria-label="Customer geography" tabindex="0">'
+        '<table><thead><tr><th>Country</th><th>Customers</th><th>Paid</th><th>Trial</th>'
+        '<th>No subscription</th><th>Expired</th><th>Complimentary</th><th>Needs verification</th>'
+        '</tr></thead><tbody>' + (rows or '<tr><td colspan="8">No customers</td></tr>') +
+        '</tbody></table></div></section>'
+    )
 
 
 def render_routecast_summary(accounts, total):
@@ -222,6 +250,8 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
                 if sort == "subscription_plan":
                     value = vpn_customers.plan_label(user)
                     return None if value == "—" else value.casefold()
+                if sort == "customer_country_code":
+                    return vpn_customers.country_label(user).casefold() if vpn_customers.country_code(user) else None
                 if sort == "subscription_provider":
                     value = vpn_customers.provider_label(user)
                     return None if value == "Not recorded" else value.casefold()
@@ -241,7 +271,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
 
     recent_summary = ""
     if vpn:
-        recent_summary = render_vpn_summary(accounts, data["total"])
+        recent_summary = render_vpn_summary(accounts, data["total"]) + render_vpn_geography(accounts, data["total"])
     else:
         recent_summary = render_routecast_summary(accounts, data["total"])
 
@@ -264,7 +294,7 @@ def render_customers(key, page, sort="created_at", direction="desc", product="ro
         )
         if vpn:
             values += (vpn_customers.format_eastern(vpn_customers.start_date(user)), vpn_customers.format_eastern(vpn_customers.expiration_date(user)),
-                       vpn_customers.plan_label(user), vpn_customers.provider_label(user))
+                       vpn_customers.plan_label(user), vpn_customers.provider_label(user), vpn_customers.country_label(user))
         cells = "".join(f"<td>{html.escape(value)}</td>" for value in values)
         rows.append(f"<tr>{cells}</tr>")
     if not rows:
