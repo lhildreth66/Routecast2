@@ -98,10 +98,28 @@ memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
     bridge_check_succeeded + bridge_alerts_enabled to RouteWeatherResponse; frontend
     getBridgeClearanceDisplayState() (pure, tested) with 4 explicit states; amber
     "Clearance Could Not Be Verified" replaces green All Clear on failed checks.
-62. [CRITICAL] Bridge/Weather eliminate duplicate alerts - NOT STARTED (investigation
-    begun in interrupted session: route-alerts.tsx + backend hazard_alerts dedup paths).
-63. [CRITICAL] Bridge/Weather fix inconsistent severity colors - NOT STARTED
-64. [CRITICAL] Bridge/Weather header overlaps status bar - NOT STARTED
+62. [CRITICAL] Bridge/Weather eliminate duplicate alerts - FIXED+TESTED.
+    BACKEND commit 2aeb3f41 (shared backend; needs its own deploy approval). Root causes:
+    (a) server.py gave an id-less NWS feature a random uuid4 per fetch, so the same alert at
+    several route points never matched; (b) NWS re-issues the same alert under a new id and
+    id-only dedupe showed both. New services/alert_dedupe.py content key (event, area, onset,
+    expiry, sender) + deterministic fallback id. A different area/onset/expiry is kept as a
+    separate card (never hides a distinct hazard). Endpoint-level test confirmed failing
+    pre-fix. FRONTEND (Android-gated): dedupeAlerts() in utils/weatherAlerts.ts applied in
+    route-alerts.tsx, weather-alerts.tsx, route.tsx so the list and counts agree.
+    Not changed: risk scoring still dedupes by id only (separate from the display bug).
+63. [CRITICAL] Bridge/Weather fix inconsistent severity colors - FIXED+TESTED (Android).
+    Cause: route-alerts.tsx checked the NWS `severity` field before the product type, so a
+    Flood WATCH with severity Severe rendered red like a Warning while the same Watch with
+    severity Moderate rendered orange. Android now colors by product type in the event name
+    (Warning/Emergency red, Watch orange, Advisory/Alert amber, Statement blue); severity is
+    only a fallback. iOS keeps the original logic verbatim (getLegacyAlertLevelStyle, pinned
+    by a test) per the Android-only rule.
+64. [CRITICAL] Bridge/Weather header overlaps status bar - FIXED (padding math unit-tested;
+    NEEDS MANUAL PHONE CHECK). app.json enables edge-to-edge, so Android draws behind the
+    status bar; route-alerts.tsx gave only iOS a top inset and weather-alerts.tsx used a
+    fixed 16. New getAndroidHeaderTopPadding(insets.top) (inset + 8, same gap as iOS) in
+    utils/layoutInsets.ts; reusable for items 17 and 40. iOS expressions untouched.
 65. [CRITICAL] Bridge/Weather test Gregson St 12'4" bridge Durham NC - TESTED (commit
     9fb58eca). Live Nominatim confirms OSM "11-foot-8 Bridge" @ 35.9990755,-78.9101316;
     regression test uses its real documented 12'4" clearance vs 13.5ft vehicle. Live
@@ -119,6 +137,17 @@ memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
 
 ## Notes / findings log
 (append here as work progresses)
+
+- Commit policy: backend changes go in their own `[BACKEND]` commits (shared backend, not
+  deployed without approval); frontend changes in separate commits. Earlier commits
+  (90ce3401, 31b2b667, 9fb58eca, a547edcf) mixed both and predate this policy.
+- Backend fixes reach iOS clients too once the shared backend is deployed (they are bug
+  fixes; no iOS file, branch, RevenueCat, billing or dashboard code is touched).
+- Pre-existing, outside the 73 items: route.tsx uses Ionicons name="truck" (not a valid
+  Ionicons name; tsc error TS2322, icon likely renders as a '?' glyph). Not fixed.
+- Pytest disables the in-memory caches (PYTEST_CURRENT_TEST), so
+  test_route_alerts_endpoint.py's shape test passes without ever loading route context;
+  new endpoint tests patch get_route_context_async directly.
 
 - IMPORTANT ENVIRONMENTAL FINDING (2026-12-13): this sandbox/Codespace's outbound IP is
   PERMANENTLY BANNED from overpass-api.de (confirmed via live curl: returns HTTP 200 with
