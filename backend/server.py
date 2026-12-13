@@ -34,6 +34,7 @@ from bridge_database import get_bridge_warnings, get_bridge_warnings_near_route
 # BRIDGE_CHECK_TRUST_SECONDS comment below for why the plain list-only variant is unsafe here).
 from services.bridge_height_service import get_bridge_clearances_for_route_with_status as _get_bridge_clearances
 import services.weather_exposure_service as weather_exposure
+from services.alert_dedupe import alert_content_key, stable_fallback_alert_id
 try:
     from services.auth_service import verify_token as _verify_token, get_user_by_id as _get_user_by_id
 except ImportError:
@@ -1569,7 +1570,7 @@ async def get_noaa_alerts(lat: float, lon: float) -> Tuple[List[WeatherAlert], s
 
             for feat in features[:ALERTS_PER_WAYPOINT]:
                 props = feat.get("properties") or {}
-                alert_id = props.get("id") or feat.get("id") or str(uuid.uuid4())
+                alert_id = props.get("id") or feat.get("id") or stable_fallback_alert_id(props)
                 alerts.append(
                     WeatherAlert(
                         id=str(alert_id),
@@ -5020,11 +5021,14 @@ async def get_route_weather_alerts(
             for candidate in [props.get("id"), props.get("@id"), getattr(alert, "id", None)]:
                 if candidate:
                     return str(candidate)
-            return str(uuid.uuid4())
+            return stable_fallback_alert_id(props)
 
         nws_raw_count = 0
         # Keep raw NWS features and attach computed distance/ETA; avoid synthetic card synthesis.
         union_raw: Dict[str, Dict[str, Any]] = {}
+        # NWS can re-issue the same alert under a different id; the content key (event, area,
+        # onset, expiry, sender) maps those copies onto the first id seen so they show once.
+        union_id_by_content: Dict[str, str] = {}
 
         for idx, wp_weather in enumerate(hazard_waypoints_weather):
             wp_distance = wp_weather.waypoint.distance_from_start or 0.0
@@ -5039,6 +5043,8 @@ async def get_route_weather_alerts(
                     continue
                 nws_raw_count += 1
                 alert_id = _alert_union_id(alert)
+                content_key = alert_content_key(alert.properties or alert.model_dump())
+                alert_id = union_id_by_content.setdefault(content_key, alert_id)
                 # Keep the closest distance/ETA for the same alert id.
                 if alert_id in union_raw:
                     existing = union_raw[alert_id]
