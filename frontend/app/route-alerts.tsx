@@ -23,6 +23,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
+import { getAndroidHeaderTopPadding } from './utils/layoutInsets';
+import { dedupeAlerts, getAlertLevelStyle, getLegacyAlertLevelStyle } from './utils/weatherAlerts';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -137,7 +139,8 @@ export default function RouteAlertsScreen() {
 
   const alerts = useMemo<HazardAlert[]>(() => {
     if (!routeData) return [];
-    return (routeData as any).alerts ?? routeData.hazard_alerts ?? [];
+    const list = (routeData as any).alerts ?? routeData.hazard_alerts ?? [];
+    return Platform.OS === 'android' ? dedupeAlerts(list) : list;
   }, [routeData]);
 
   const hazardSegments = useMemo<any[]>(() => {
@@ -168,7 +171,14 @@ export default function RouteAlertsScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
       {/* Header */}
-      <View style={[styles.header, Platform.OS === 'ios' ? { paddingTop: insets.top + 8 } : {}]}>
+      <View
+        style={[
+          styles.header,
+          Platform.OS === 'ios'
+            ? { paddingTop: insets.top + 8 }
+            : { paddingTop: getAndroidHeaderTopPadding(insets.top) },
+        ]}
+      >
         {Platform.OS !== 'ios' && (
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
             <Ionicons name="arrow-back" size={24} color="#fff" />
@@ -224,27 +234,12 @@ export default function RouteAlertsScreen() {
               const issuedBy = ap.senderName || ap.source || '';
               const alertKey = alert.id || alert.alert_id || index;
 
-              // ── WeatherBug colour + level ──────────────────────────────
-              const lev = (alert.alert_level || '').toLowerCase();
-              const sev = (alert.severity || '').toLowerCase();
-              const evL = eventTitle.toLowerCase();
-              let bannerColor = '#374151';
-              let levelLabel = 'ADVISORY';
-              if (
-                lev === 'warning' || sev === 'extreme' || sev === 'severe' ||
-                evL.includes('warning')
-              ) { bannerColor = '#B91C1C'; levelLabel = 'WARNING'; }
-              else if (lev === 'watch' || evL.includes('watch')) {
-                bannerColor = '#C2410C'; levelLabel = 'WATCH';
-              } else if (lev === 'advisory' || evL.includes('advisory')) {
-                bannerColor = '#B45309'; levelLabel = 'ADVISORY';
-              } else if (lev === 'statement' || evL.includes('statement')) {
-                bannerColor = '#1D4ED8'; levelLabel = 'STATEMENT';
-              } else if (sev === 'high') {
-                bannerColor = '#B91C1C'; levelLabel = 'WARNING';
-              } else if (sev === 'medium') {
-                bannerColor = '#C2410C'; levelLabel = 'WATCH';
-              }
+              // Android: one color per alert, decided by the NWS product type. iOS keeps the
+              // original logic unchanged (see weatherAlerts.ts).
+              const { color: bannerColor, label: levelLabel } =
+                Platform.OS === 'android'
+                  ? getAlertLevelStyle({ ...alert, event: eventTitle })
+                  : getLegacyAlertLevelStyle(alert, eventTitle);
 
               // ── Weather icon ──────────────────────────────────────────
               const evIcon = (alert.event || alert.type || '').toLowerCase();

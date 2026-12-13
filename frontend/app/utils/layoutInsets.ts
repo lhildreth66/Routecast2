@@ -19,3 +19,17 @@ export function getActionBarBottomPadding(safeAreaInsetBottom: number): number {
   const inset = Number.isFinite(safeAreaInsetBottom) ? Math.max(0, safeAreaInsetBottom) : 0;
   return ACTION_BAR_BASE_PADDING + inset;
 }
+
+/** Gap between the status-bar inset and the header content; matches the 8dp the iOS headers
+ * already use (insets.top + 8). */
+export const HEADER_TOP_GAP = 8;
+
+/**
+ * Top padding for a screen header on Android. app.json enables edge-to-edge, so the app draws
+ * behind the status bar and the header must add the real top inset itself — a fixed number
+ * (the old `16`) leaves the title and Back button underneath the clock and battery icons.
+ */
+export function getAndroidHeaderTopPadding(safeAreaInsetTop: number): number {
+  const inset = Number.isFinite(safeAreaInsetTop) ? Math.max(0, safeAreaInsetTop) : 0;
+  return HEADER_TOP_GAP + inset;
+}

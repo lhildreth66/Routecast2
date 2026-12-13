@@ -10,6 +10,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { getAndroidHeaderTopPadding } from './utils/layoutInsets';
+import { dedupeAlerts } from './utils/weatherAlerts';
 
 function pickAlertDetails(a: any): string {
   const p = a?.properties ?? a ?? {};
@@ -68,7 +70,8 @@ export default function WeatherAlertsScreen() {
       (routeData?.alerts as HazardAlert[] | undefined) ||
       (routeData?.hazard_alerts as HazardAlert[] | undefined) ||
       [];
-    return Array.isArray(list) ? list : [];
+    const arr = Array.isArray(list) ? list : [];
+    return Platform.OS === 'android' ? dedupeAlerts(arr) : arr;
   }, [routeData]);
 
   const severityFromConditions = (alert: HazardAlert) => {
@@ -129,7 +132,7 @@ export default function WeatherAlertsScreen() {
   if (!routeData) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : 16 }]}>
+        <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : getAndroidHeaderTopPadding(insets.top) }]}>
           <Text style={styles.headerTitle}>Weather Alerts</Text>
         </View>
         <View style={styles.errorContainer}>
@@ -145,7 +148,7 @@ export default function WeatherAlertsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : 16 }]}>
+      <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : getAndroidHeaderTopPadding(insets.top) }]}>
         <Text style={styles.headerTitle}>⚠️ Weather Alerts</Text>
       </View>
 

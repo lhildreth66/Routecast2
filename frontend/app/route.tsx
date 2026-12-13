@@ -24,6 +24,7 @@ import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
 import { getBridgeClearanceDisplayState } from './utils/bridgeClearance';
+import { dedupeAlerts } from './utils/weatherAlerts';
 import {
   buildRouteOptions,
   buildNavigationWaypoints,
@@ -457,7 +458,8 @@ export default function RouteScreen() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const alerts = useMemo(() => {
     const list = (routeData as any)?.alerts ?? routeData?.hazard_alerts ?? [];
-    return Array.isArray(list) ? list : [];
+    const arr = Array.isArray(list) ? list : [];
+    return Platform.OS === 'android' ? dedupeAlerts(arr) : arr;
   }, [routeData]);
   const hazardSegments = useMemo(() => {
     return Array.isArray(routeData?.turn_by_turn)
