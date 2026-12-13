@@ -125,8 +125,26 @@ memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
     regression test uses its real documented 12'4" clearance vs 13.5ft vehicle. Live
     Overpass verification BLOCKED from sandbox (IP ban) — honestly disclosed, mocked
     with real-world values.
-66. [CRITICAL] Bridge/Weather short routes showing zero miles - NOT STARTED
-67. [CRITICAL] Bridge/Weather verify intersection geocoding - NOT STARTED
+66. [CRITICAL] Bridge/Weather short routes showing zero miles - FIXED+TESTED.
+    The backend measures distance correctly; precision was lost after that: the response
+    rounded to 1 decimal (a route under 0.05 mi became 0.0, which the UI treats as missing
+    and shows '--') and route.tsx used Math.round (anything under 0.5 mi read '0 mi').
+    BACKEND (shared): round_route_miles() keeps 2 decimals under 1 mile, never below 0.01.
+    FRONTEND (Android-gated): formatDistanceMiles() shows feet under 0.1 mi, one decimal
+    under 10 mi, whole miles beyond; used for the summary stat, spoken summary, share text
+    and turn-by-turn step distances. iOS expressions unchanged.
+67. [CRITICAL] Bridge/Weather verify intersection geocoding - PARTIAL: encoding bug FIXED+TESTED
+    (BACKEND); intersection RESOLUTION accuracy PENDING VERIFICATION (cannot test here).
+    Fixed: the user's text was put into the Mapbox URL path unencoded in three places
+    (route geocode, autocomplete, POI search), so an intersection typed with '/', '#' or '?'
+    (e.g. 'Gregson St / W Main St') corrupted the request and looked up a different place or
+    none. Now URL-encoded; 6 tests pin the exact request URL.
+    NOT verified: whether Mapbox v5 mapbox.places resolves an intersection ('A & B') to the
+    crossing rather than a point on one street or a city centre. This environment has no
+    MAPBOX_ACCESS_TOKEN, so no live call was possible and nothing was assumed. Also note
+    limit=1 with no check of place_type/relevance, so an unresolved intersection can
+    silently become a nearby or city-level point. Manual phone test: enter the Gregson St /
+    Durham intersection as origin and confirm the pin and the route start.
 68. [CRITICAL] Bridge/Weather verify detection uses real geometry+height, never
     false-safe - FIXED+TESTED (commit 9fb58eca, see item 61).
 69. Home: recent routes don't repopulate origin/destination - NOT STARTED
