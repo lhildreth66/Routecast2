@@ -11,6 +11,7 @@ import logging
 
 import httpx
 import polyline
+from urllib.parse import quote
 
 from .contracts import (
     AlertsProvider,
@@ -150,7 +151,7 @@ class MapboxGeocodeProvider(GeocodeProvider):
             return None
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{location}.json"
+                url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{quote(location, safe='')}.json"
                 params = {
                     "access_token": MAPBOX_ACCESS_TOKEN,
                     "limit": 1,
@@ -206,7 +207,7 @@ class MapboxGeocodeProvider(GeocodeProvider):
             return []
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{query}.json"
+                url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{quote(query, safe='')}.json"
                 params = {
                     "access_token": MAPBOX_ACCESS_TOKEN,
                     "proximity": f"{lon},{lat}",

@@ -34,6 +34,7 @@ from bridge_database import get_bridge_warnings, get_bridge_warnings_near_route
 # BRIDGE_CHECK_TRUST_SECONDS comment below for why the plain list-only variant is unsafe here).
 from services.bridge_height_service import get_bridge_clearances_for_route_with_status as _get_bridge_clearances
 import services.weather_exposure_service as weather_exposure
+from urllib.parse import quote
 from services.alert_dedupe import alert_content_key, stable_fallback_alert_id
 try:
     from services.auth_service import verify_token as _verify_token, get_user_by_id as _get_user_by_id
@@ -1850,6 +1851,16 @@ def compute_total_distance_miles(
             total_distance_miles = float(last_wp.distance_from_start)
 
     return max(total_distance_miles, 0.0)
+
+
+def round_route_miles(miles: float) -> float:
+    """Round a route distance for the API response without turning a short real route into
+    0.0: sub-mile routes keep two decimals (never below 0.01), longer ones keep one."""
+    if not miles or miles <= 0:
+        return 0.0
+    if miles < 1.0:
+        return max(round(miles, 2), 0.01)
+    return round(miles, 1)
 
 
 def generate_hazard_alerts(
@@ -4694,7 +4705,7 @@ async def get_route_weather(request: RouteRequest):
         stops=request.stops or [],
         departure_time=departure_time.isoformat(),
         total_duration_minutes=total_duration_minutes,
-        total_distance_miles=round(total_distance, 1),
+        total_distance_miles=round_route_miles(total_distance),
         route_geometry=route_geometry,
         waypoints=list(waypoints_weather),
         ai_summary=ai_summary,
@@ -5358,7 +5369,7 @@ async def autocomplete_location(query: str, limit: int = 5):
     
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{query}.json"
+            url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{quote(query, safe='')}.json"
             params = {
                 'access_token': MAPBOX_ACCESS_TOKEN,
                 'autocomplete': 'true',
