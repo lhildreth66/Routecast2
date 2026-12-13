@@ -6904,16 +6904,13 @@ async def search_dump_stations(request: DumpStationRequest):
         """
         
         async with httpx.AsyncClient(timeout=45.0) as client:
-            # Try multiple Overpass API instances for better reliability
-            overpass_urls = [
-                "https://overpass-api.de/api/interpreter",
-                "https://overpass.kumi.systems/api/interpreter",
-            ]
-            
+            # Try every known Overpass mirror (same OVERPASS_URLS list used elsewhere in this
+            # file) -- a single mirror being down/banned/misconfigured must never surface as a
+            # blanket failure when another mirror can actually answer the query.
             osm_data = None
             last_error = None
             
-            for url in overpass_urls:
+            for url in OVERPASS_URLS:
                 try:
                     osm_response = await client.post(url, data=overpass_query)
                     osm_response.raise_for_status()
@@ -7061,6 +7058,17 @@ async def search_dump_stations(request: DumpStationRequest):
     
     except httpx.HTTPError as e:
         logger.error(f"Overpass API error for dump stations: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="Dump station data service temporarily unavailable. The mapping service may be experiencing high load. Please try again in a few moments."
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        # Catches anything that isn't an httpx.HTTPError (e.g. a JSON-decode error from a
+        # mirror returning an HTML error page) -- this is exactly what was silently turning
+        # into an unhandled 500 at every search radius before this fix.
+        logger.error(f"Dump station search failed: {e}")
         raise HTTPException(
             status_code=503,
             detail="Dump station data service temporarily unavailable. The mapping service may be experiencing high load. Please try again in a few moments."
