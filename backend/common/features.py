@@ -18,6 +18,7 @@ EVAC_OPTIMIZER = "evac_optimizer"
 CLAIM_LOG = "claim_log"
 SMART_DELAY_ALERTS = "smart_delay_alerts"
 TRUCK_PARKING = "truck_parking"
+TRUCK_RESTRICTIONS = "truck_restrictions"
 
 # All premium features
 PREMIUM_FEATURES = {
@@ -33,6 +34,7 @@ PREMIUM_FEATURES = {
     CLAIM_LOG,
     SMART_DELAY_ALERTS,
     TRUCK_PARKING,
+    TRUCK_RESTRICTIONS,
 }
 
 
