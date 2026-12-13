@@ -10,6 +10,7 @@ import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError } from './utils/premiumScreenErrors';
+import { getTruckRestrictionsResultMessage } from './utils/truckRestrictions';
 
 interface TruckRestriction {
   name: string;
@@ -70,8 +71,9 @@ export default function TruckRestrictionsScreen() {
         timeout: 50000,
       });
       setRestrictions(resp.data.restrictions || []);
-      if (resp.data.restrictions && resp.data.restrictions.length === 0) {
-        setError('No truck restrictions found in this area. Try increasing the search radius.');
+      const resultMessage = getTruckRestrictionsResultMessage(resp.data.restrictions, resp.data.message);
+      if (resultMessage) {
+        setError(resultMessage);
       }
     } catch (err: any) {
       console.error('Truck restrictions search error:', err);

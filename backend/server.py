@@ -9330,9 +9330,23 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
         """
         
         async with httpx.AsyncClient(timeout=45.0) as client:
-            response = await client.post("https://overpass-api.de/api/interpreter", data=overpass_query)
-            response.raise_for_status()
-            data = response.json()
+            # Try every known Overpass mirror before giving up (same OVERPASS_URLS list used
+            # elsewhere in this file) -- a single mirror being down must never surface as a
+            # blanket failure when another mirror can actually answer the query.
+            data = None
+            last_error = None
+            for overpass_url in OVERPASS_URLS:
+                try:
+                    response = await client.post(overpass_url, data=overpass_query)
+                    response.raise_for_status()
+                    data = response.json()
+                    break
+                except Exception as e:
+                    last_error = e
+                    logger.warning(f"Truck restrictions Overpass mirror {overpass_url} failed: {e}")
+                    continue
+            if data is None:
+                raise last_error or Exception("All Overpass mirrors failed")
         
         restrictions = []
         

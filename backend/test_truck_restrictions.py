@@ -89,3 +89,71 @@ async def test_truck_restrictions_without_subscription_gets_premium_locked_not_5
 def test_truck_restrictions_feature_constant_is_registered():
     from common.features import TRUCK_RESTRICTIONS, is_premium_feature
     assert is_premium_feature(TRUCK_RESTRICTIONS)
+
+
+class _AllMirrorsFailClient:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, *a, **k):
+        raise Exception("mirror down")
+
+
+class _FirstMirrorFailsSecondSucceedsClient:
+    """Simulates the primary Overpass mirror being down while a backup mirror answers --
+    proves the fallback actually tries every URL in OVERPASS_URLS, not just the first."""
+    call_count = 0
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, *a, **k):
+        type(self).call_count += 1
+        if type(self).call_count == 1:
+            raise Exception("primary mirror down")
+        return _FakeOverpassResponse()
+
+
+@pytest.mark.asyncio
+async def test_truck_restrictions_falls_back_to_next_overpass_mirror(monkeypatch):
+    _FirstMirrorFailsSecondSucceedsClient.call_count = 0
+    monkeypatch.setattr("server.httpx.AsyncClient", _FirstMirrorFailsSecondSucceedsClient)
+    transport = ASGITransport(app=server.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/truck-restrictions/search",
+            json={"latitude": 36.0, "longitude": -78.9, "radius_miles": 25, "subscription_id": "sub_test"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["restrictions"][0]["type"] == "height"
+    assert _FirstMirrorFailsSecondSucceedsClient.call_count >= 2
+
+
+@pytest.mark.asyncio
+async def test_truck_restrictions_all_mirrors_down_returns_honest_message_not_empty_success(monkeypatch):
+    """When every Overpass mirror fails, the response must carry a clear failure message --
+    an empty restrictions list with NO message would look identical to a confirmed-clear area."""
+    monkeypatch.setattr("server.httpx.AsyncClient", _AllMirrorsFailClient)
+    transport = ASGITransport(app=server.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/truck-restrictions/search",
+            json={"latitude": 36.0, "longitude": -78.9, "radius_miles": 25, "subscription_id": "sub_test"},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["restrictions"] == []
+    assert body["message"]
+    assert "unavailable" in body["message"].lower()
