@@ -7,6 +7,66 @@ Status values: FIXED | TESTED | PENDING | BLOCKED | NOT STARTED
 This file is the canonical register (supersedes the copy in the Copilot
 memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
 
+## END-OF-DAY STATUS (2026-12-13) - READ THIS FIRST WHEN RESUMING
+
+Branch: `routecast/android-repair-20261213` (base: android-v1.0.179 / 59f862eb). Backup branch:
+`backup/android-pre-repair-20261213`. Android only: no iOS, RevenueCat, TestFlight, Google Play
+billing or dashboard files touched. No builds or deployments were run.
+
+### Tally (73 numbered items)
+- Fixed and tested (11): 11, 12, 57, 58, 60, 61, 62, 63, 65 (mocked real-world data), 66, 68
+- Fixed, needs a phone check (1): 64
+- Partial (2): 13 (backend message done, frontend display unchecked), 67 (encoding fixed, intersection
+  resolution unverified: no Mapbox token here)
+- Pending verification / blocked (1): 59 (this Codespace's IP is banned by overpass-api.de)
+- Not started (58): 1-10, 14-56, 69-73 (except 11, 12, 13 above)
+- Also done, not numbered: frontend `npm test` was a no-op placeholder; now runs jest (52c00785)
+
+### Test results (end of day)
+- Backend (`python -m pytest backend`, run from the repo root): 772 passed, 12 failed.
+- Frontend (`npm test` in frontend/): 572 passed, 1 failed.
+- Every failure predates this work and is unchanged from the start-of-day baseline:
+  - connectivity_prediction_service: 3 cell-bars mapping tests (relevant to items 34-37)
+  - route_alerts / route_alerts_worker: 6 push-alert worker tests (relevant to item 73)
+  - subscription_portal_endpoint: 3 Stripe billing tests (OFF-LIMITS, do not touch)
+  - frontend billingGuards: 1 verifySuccessRoute test (OFF-LIMITS, billing)
+- Also pre-existing: tsc TS2322 in route.tsx, Ionicons name="truck" is not a valid icon name.
+- Note: pytest disables the in-memory caches, so test_route_alerts_endpoint.py's shape test never
+  loads route context; new endpoint tests patch get_route_context_async directly.
+
+### Commits made on this branch (oldest first)
+52c00785 npm test fix | 90ce3401, 31b2b667 truck restrictions (57, 58, 60) | 9fb58eca bridge
+clearance (61, 65, 68) | a547edcf dump stations (11, 12) | 0d5bd45f register | 2aeb3f41 [BACKEND]
+alert dedupe (62) | 96ae7362 alerts frontend (62-64) | 75313a67 register | d55d68f9 [BACKEND] distance
+rounding + geocode encoding (66, 67) | 8dc59596 distance formatting (66) | e655b76d register
+
+### Needs YOUR approval before it reaches customers
+- The backend is shared and NOT deployed. Backend-touching commits: 90ce3401, 31b2b667, 9fb58eca,
+  a547edcf, 2aeb3f41, d55d68f9. Until the backend is deployed, none of those fixes (including the
+  truck-restrictions and dump-station 500s) change what the app does. They will also reach iOS
+  clients once deployed (bug fixes only; no iOS code touched).
+- No Expo/EAS build has been run. Frontend fixes need a new Android build to reach phones.
+
+### Manual Android phone tests still owed (after a build/deploy)
+64 Weather Alerts header clears the status bar | 63 identical alerts show one color | 62 no repeated
+alert cards | 66 a very short route shows feet or tenths, not 0 mi | 67 enter the Gregson St
+Durham intersection as origin and check the pin | 61 a failed bridge check shows the amber "could not
+be verified" message, never green | 57/58/11 truck restrictions and dump stations load (needs the
+backend deployed)
+
+### EXACT NEXT STEP TOMORROW
+Start item 5 (GPS delays of up to 25 s), then 6, 7, 9, 10 as one GPS group:
+1. Find every place the frontend requests device location (search frontend/app for
+   getCurrentPositionAsync, getLastKnownPositionAsync, requestForegroundPermissionsAsync).
+   No investigation of this has been done yet.
+2. Write failing tests for a shared location helper first (reuse a recent accurate fix, timeout,
+   retry, no duplicate in-flight request), then wire it in Android-gated.
+After the GPS group: 38 and 39 (Campsite Index Automatic mode, a server failure), then 73 (push
+notification tap does not open the alert), then the remaining items in register order, keeping the
+priority: critical safety, server failures, inaccurate calculations, GPS, notifications.
+Working rules: backend changes in separate `[BACKEND]` commits; failing test before each fix;
+update this register and push at each checkpoint.
+
 ## Baseline (before any changes)
 - Frontend tests: 541 passed / 1 pre-existing failure (billingGuards — billing, off-limits) / 542 total.
   `frontend/package.json` "test" script was a NO-OP placeholder — FIXED to
