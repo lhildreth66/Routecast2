@@ -23,6 +23,7 @@ import axios from 'axios';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
+import { getBridgeClearanceDisplayState } from './utils/bridgeClearance';
 import {
   buildRouteOptions,
   buildNavigationWaypoints,
@@ -153,6 +154,14 @@ interface RouteData {
   safety_score: SafetyScore | null;
   hazard_alerts: HazardAlert[];
   bridge_clearance_alerts?: BridgeClearanceAlert[];
+  // True only when the backend's Overpass bridge-clearance lookup genuinely completed (even if
+  // it found zero bridges) -- false/absent means the check could not be performed at all, and
+  // bridge_clearance_alerts being empty must never be shown as a confirmed-clear result.
+  bridge_check_succeeded?: boolean;
+  // True whenever a bridge-clearance check was actually requested for this trip (Trucker Mode
+  // or an explicit bridge-alerts flag) -- lets the UI distinguish "never asked" from "asked but
+  // the check failed", without guessing from unrelated fields like trucker_warnings.
+  bridge_alerts_enabled?: boolean;
   turn_by_turn: TurnByTurnStep[];
   road_condition_summary: string | null;
   worst_road_condition: string | null;
@@ -1021,14 +1030,21 @@ export default function RouteScreen() {
         )}
 
         {/* Bridge Height Hazards Tab */}
-        {activeTab === 'bridges' && (
+        {activeTab === 'bridges' && (() => {
+          const bridgeAlerts = routeData.bridge_clearance_alerts || [];
+          const bridgeDisplayState = getBridgeClearanceDisplayState(
+            bridgeAlerts.length > 0,
+            routeData.bridge_alerts_enabled,
+            routeData.bridge_check_succeeded
+          );
+          return (
           <View style={styles.bridgesTab}>
             <Text style={styles.sectionTitle}>Bridge Height Hazards</Text>
             <Text style={styles.sectionSubtitle}>Low clearances that may affect your vehicle</Text>
             
-            {routeData.bridge_clearance_alerts && routeData.bridge_clearance_alerts.length > 0 ? (
+            {bridgeDisplayState === 'has_alerts' ? (
               <>
-                {routeData.bridge_clearance_alerts.map((alert, index) => (
+                {bridgeAlerts.map((alert, index) => (
                   <View key={index} style={styles.bridgeCard}>
                     <View style={styles.bridgeHeader}>
                       <View style={styles.bridgeIconBox}>
@@ -1059,12 +1075,21 @@ export default function RouteScreen() {
                   </View>
                 ))}
               </>
+            ) : bridgeDisplayState === 'could_not_verify' ? (
+              <View style={styles.noBridgeAlerts}>
+                <Ionicons name="alert-circle" size={64} color="#f59e0b" />
+                <Text style={styles.noBridgeTitle}>Clearance Could Not Be Verified</Text>
+                <Text style={styles.noBridgeText}>
+                  Bridge clearance data was unavailable for this route. This is NOT a confirmation
+                  that the route is clear — watch for low-clearance warning signs and verify manually.
+                </Text>
+              </View>
             ) : (
               <View style={styles.noBridgeAlerts}>
                 <Ionicons name="checkmark-circle" size={64} color="#22c55e" />
                 <Text style={styles.noBridgeTitle}>All Clear!</Text>
                 <Text style={styles.noBridgeText}>
-                  {routeData.trucker_warnings?.length > 0 
+                  {bridgeDisplayState === 'confirmed_clear'
                     ? "No low bridges detected for your vehicle height."
                     : "Enable Trucker Mode and enter your vehicle height on the home screen to see bridge clearance alerts."}
                 </Text>
@@ -1106,7 +1131,8 @@ export default function RouteScreen() {
               </Text>
             </View>
           </View>
-        )}
+          );
+        })()}
 
         {/* Turn-by-Turn Directions Tab */}
         {activeTab === 'directions' && (

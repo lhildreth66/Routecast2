@@ -781,6 +781,15 @@ class RouteWeatherResponse(BaseModel):
     vehicle_type: str = "car"
     # Bridge / low-clearance structured alerts (OSM Overpass)
     bridge_clearance_alerts: List[Dict[str, Any]] = []
+    # True only when the Overpass bridge-clearance lookup itself genuinely completed (even if
+    # it found zero bridges) -- False means the check could not be performed (Overpass
+    # outage/timeout/decode failure) and bridge_clearance_alerts being empty must NEVER be read
+    # as "confirmed clear" in that case. Also False whenever bridge alerts weren't enabled at all.
+    bridge_check_succeeded: bool = False
+    # True whenever a bridge-clearance check was actually requested for this trip (trucker mode
+    # or an explicit bridge_height_alerts_enabled flag) -- lets the frontend distinguish "never
+    # asked" from "asked but the check failed" without guessing from unrelated fields.
+    bridge_alerts_enabled: bool = False
     # Road conditions and navigation
     turn_by_turn: List[TurnByTurnStep] = []
     road_condition_summary: Optional[str] = None
@@ -4700,8 +4709,10 @@ async def get_route_weather(request: RouteRequest):
         optimal_departure=optimal_departure,
         trucker_warnings=trucker_warnings,
         vehicle_type=vehicle_type,
-        # Road conditions and navigation
+        # Bridge / low-clearance structured alerts and navigation
         bridge_clearance_alerts=bridge_clearance_alerts,
+        bridge_check_succeeded=bridge_check_succeeded,
+        bridge_alerts_enabled=bridge_alerts_enabled,
         turn_by_turn=turn_by_turn,
         road_condition_summary=road_condition_summary,
         worst_road_condition=worst_road_condition,
