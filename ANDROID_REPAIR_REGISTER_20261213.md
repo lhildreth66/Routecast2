@@ -1,0 +1,145 @@
+# Android Repair Register — Dec 13, 2026 testing round (73 items)
+
+Branch: `routecast/android-repair-20261213` (base: `android-v1.0.179` / 59f862eb)
+Backup: `backup/android-pre-repair-20261213`
+Status values: FIXED | TESTED | PENDING | BLOCKED | NOT STARTED
+
+This file is the canonical register (supersedes the copy in the Copilot
+memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
+
+## Baseline (before any changes)
+- Frontend tests: 541 passed / 1 pre-existing failure (billingGuards — billing, off-limits) / 542 total.
+  `frontend/package.json` "test" script was a NO-OP placeholder — FIXED to
+  `jest --watchAll=false` (commit 52c00785).
+- Backend tests: 744 passed / 12 pre-existing failures (connectivity_prediction_service x3,
+  route_alerts/route_alerts_worker x6, subscription_portal_endpoint x3 [billing, off-limits]).
+  Re-confirmed 2026-12-13 after session recovery: 757 passed / same 12 failures.
+
+## Register
+1. Camp Prep Checklist progress resets to zero - NOT STARTED
+2. Camp Prep persist custom items/checked/deletions - NOT STARTED
+3. Camp Prep Reset Checklist button - NOT STARTED
+4. Camp Prep clipped heading - NOT STARTED
+5. GPS intermittent delays up to 25s - NOT STARTED
+6. GPS reuse recent accurate coords across features - NOT STARTED
+7. GPS timeouts/retry/dedupe - NOT STARTED
+8. Propane calculator input validation - NOT STARTED
+9. GPS truncated coordinates - NOT STARTED
+10. GPS display city/state - NOT STARTED
+11. Dump Station HTTP 500 at every radius - FIXED+TESTED (commit a547edcf).
+    Root cause: outer handler only caught httpx.HTTPError; JSON-decode failures from
+    mirrors returning HTML error pages propagated as unhandled 500s. Broadened handler
+    (503 + friendly message) and switched to shared 4-mirror OVERPASS_URLS list.
+12. Dump Station mapping provider fallback - FIXED+TESTED (commit a547edcf, see item 11).
+13. Dump Station error messages - PARTIAL. Backend now returns friendly 503 detail
+    (a547edcf); frontend display of that message not yet verified.
+14. Solar Forecast shorten appliance names (12V Fridge) - NOT STARTED
+15. Solar Forecast city/state display - NOT STARTED
+16. Solar Forecast verify peak sunlight calc - NOT STARTED
+17. Propane Planner status bar overlap - NOT STARTED
+18. Propane Planner missing Back button - NOT STARTED
+19. Propane Planner furnace-off option - NOT STARTED
+20. Water Planning fresh water calc (gray/black inclusion) - NOT STARTED
+21. Water Planning realistic shower gallons - NOT STARTED
+22. Water Planning current tank fill levels - NOT STARTED
+23. Water Planning shower duration/showers per person - NOT STARTED
+24. Water Planning per-tank capacity/remaining days - NOT STARTED
+25. Wind Shelter compass direction bug (270=west) - NOT STARTED
+26. Wind Shelter use GPS location - NOT STARTED
+27. Wind Shelter auto local wind conditions - NOT STARTED
+28. Wind Shelter visual compass - NOT STARTED
+29. Wind Shelter verify shelter/wind-reduction calc, no fabricated terrain - NOT STARTED
+30. Starlink GPS functionality (ignores coords) - NOT STARTED
+31. Starlink obstruction methodology (not south-only) - NOT STARTED
+32. Starlink simplify canopy/obstruction inputs - NOT STARTED
+33. Starlink actionable recs + disclose limitations - NOT STARTED
+34. Cellular replace simulated tower distances - NOT STARTED
+35. Cellular investigate real terrain elevation data - NOT STARTED
+36. Cellular carrier-specific predictions - NOT STARTED
+37. Cellular investigate free FCC coverage data - NOT STARTED
+38. Campsite Index Automatic mode server failure - NOT STARTED
+39. Campsite Index independent error handling per source - NOT STARTED
+40. Campsite Index Back button overlaps status bar - NOT STARTED
+41. Campsite Index bottom nav overlap - NOT STARTED
+42. Campsite Index match dark theme - NOT STARTED
+43. Campsite Index simplify manual inputs - NOT STARTED
+44. Campsite Index verify auto data sources/scoring - NOT STARTED
+45. Truck Stops remove duplicate business names - NOT STARTED
+46. Truck Stops bottom nav overlap - NOT STARTED
+47. Weigh Stations reliable operating status - NOT STARTED
+48. Weigh Stations improve names/highway ID - NOT STARTED
+49. Weigh Stations verify location completeness - NOT STARTED
+50. Weigh Stations commercial nav disclaimer - NOT STARTED
+51. Truck Parking street addresses - NOT STARTED
+52. Truck Parking free vs paid - NOT STARTED
+53. Truck Parking reservation requirements - NOT STARTED
+54. Truck Services filter passenger car washes - NOT STARTED
+55. Truck Services verify commercial capability - NOT STARTED
+56. Truck Services add repair/tire/wash/CAT scale filters - NOT STARTED
+57. [CRITICAL] Truck Restrictions HTTP 500 at 25/100mi - FIXED+TESTED (commit 90ce3401).
+    Root cause: TRUCK_RESTRICTIONS constant referenced but never defined -> guaranteed
+    NameError -> unhandled 500 on every single call regardless of radius. Added the
+    constant to common/features.py + import. 4 real tests (confirmed via git stash they
+    fail pre-fix).
+58. [CRITICAL] Truck Restrictions provider fallback - FIXED+TESTED (commit 31b2b667).
+    Single hardcoded Overpass URL -> now tries all 4 mirrors in existing OVERPASS_URLS
+    list (same pattern as Last Chance endpoint). Test proves fallback actually used.
+59. [CRITICAL] Truck Restrictions verify h/w/w/hazmat - PENDING VERIFICATION. Parsing
+    logic (maxweight/maxheight/maxwidth/hgv=no/hazmat=no tags) looks structurally sound
+    by code read; NOT yet verified against a real live Overpass query with known
+    restricted roads (BLOCKED from this sandbox: Overpass IP ban, see notes).
+60. [CRITICAL] Truck Restrictions never show unavailable as unrestricted - FIXED+TESTED
+    (commit 31b2b667). Frontend ignored backend's `message` field and always showed
+    "No truck restrictions found" for an empty list, even on failure. Extracted
+    getTruckRestrictionsResultMessage() pure helper, backend message now takes priority.
+61. [CRITICAL] Bridge/Weather fix misleading All Clear - FIXED+TESTED (commit 9fb58eca).
+    Backend computed bridge_check_succeeded but never returned it; empty alerts looked
+    identical whether confirmed-clear or check-never-completed. Added
+    bridge_check_succeeded + bridge_alerts_enabled to RouteWeatherResponse; frontend
+    getBridgeClearanceDisplayState() (pure, tested) with 4 explicit states; amber
+    "Clearance Could Not Be Verified" replaces green All Clear on failed checks.
+62. [CRITICAL] Bridge/Weather eliminate duplicate alerts - NOT STARTED (investigation
+    begun in interrupted session: route-alerts.tsx + backend hazard_alerts dedup paths).
+63. [CRITICAL] Bridge/Weather fix inconsistent severity colors - NOT STARTED
+64. [CRITICAL] Bridge/Weather header overlaps status bar - NOT STARTED
+65. [CRITICAL] Bridge/Weather test Gregson St 12'4" bridge Durham NC - TESTED (commit
+    9fb58eca). Live Nominatim confirms OSM "11-foot-8 Bridge" @ 35.9990755,-78.9101316;
+    regression test uses its real documented 12'4" clearance vs 13.5ft vehicle. Live
+    Overpass verification BLOCKED from sandbox (IP ban) — honestly disclosed, mocked
+    with real-world values.
+66. [CRITICAL] Bridge/Weather short routes showing zero miles - NOT STARTED
+67. [CRITICAL] Bridge/Weather verify intersection geocoding - NOT STARTED
+68. [CRITICAL] Bridge/Weather verify detection uses real geometry+height, never
+    false-safe - FIXED+TESTED (commit 9fb58eca, see item 61).
+69. Home: recent routes don't repopulate origin/destination - NOT STARTED
+70. Home: restore Favorites save - NOT STARTED
+71. Home: truncated Boondockers/Tractor Trailer/How To Use buttons - NOT STARTED
+72. Home: split vehicle height feet/inches - NOT STARTED
+73. Push notifications disappear instead of opening alert (fg/bg/terminated) - NOT STARTED
+
+## Notes / findings log
+(append here as work progresses)
+
+- IMPORTANT ENVIRONMENTAL FINDING (2026-12-13): this sandbox/Codespace's outbound IP is
+  PERMANENTLY BANNED from overpass-api.de (confirmed via live curl: returns HTTP 200 with
+  body {"error": "Your queries are permanently banned from overpass-api.de..."}).
+  lz4.overpass-api.de (same provider/subdomain) returns the same ban. overpass.kumi.systems
+  independently fails with its own unrelated server error ("osm3s_osm_base" missing file).
+  z.overpass-api.de not yet tested. This is a SANDBOX-SPECIFIC network reputation issue, NOT
+  necessarily affecting the production Render server (different egress IP) -- but IS a strong,
+  plausible explanation for why MULTIPLE real-world Overpass-dependent features (Dump Station
+  Finder item 11, Truck Restrictions item 57) have been failing "at every radius" in the field:
+  if production's IP is similarly banned/rate-limited by the single hardcoded overpass-api.de
+  endpoint with no fallback, every request fails identically regardless of input. This is
+  exactly why the multi-mirror fallback fix (item 58) matters, and should be applied
+  everywhere a single Overpass URL is hardcoded without fallback (grep for literal
+  "https://overpass-api.de/api/interpreter" across server.py -- several call sites still only
+  use ONE hardcoded URL, e.g. Campsite Index shade/access scoring -- these are candidates for
+  the same fix). Given this ban, LIVE verification of real Overpass data (e.g. item 65's
+  Gregson St bridge, item 59's h/w/w/hazmat accuracy) is NOT currently possible from this
+  sandbox -- tests for these items use realistic mocked Overpass responses (matching real,
+  independently-confirmed data where available) rather than fabricated/guessed values, and
+  this limitation is disclosed per-item rather than claimed as "verified".
+- SESSION RECOVERY (2026-12-13, Claude Code): previous Copilot session interrupted ~19:50
+  UTC while investigating items 62/63/64 (no edits made — working tree was clean).
+  Register brought into the repo; resuming with items 62/63/64.
