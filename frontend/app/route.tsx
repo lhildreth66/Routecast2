@@ -25,6 +25,7 @@ import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
 import { getBridgeClearanceDisplayState } from './utils/bridgeClearance';
 import { dedupeAlerts } from './utils/weatherAlerts';
+import { formatDistanceMiles } from './utils/distanceFormat';
 import {
   buildRouteOptions,
   buildNavigationWaypoints,
@@ -570,7 +571,11 @@ export default function RouteScreen() {
     parts.push(`Route from ${routeData.origin} to ${routeData.destination}.`);
     
     if (routeData.total_distance_miles) {
-      parts.push(`Total distance: ${Math.round(routeData.total_distance_miles)} miles.`);
+      parts.push(
+        Platform.OS === 'android'
+          ? `Total distance: ${formatDistanceMiles(routeData.total_distance_miles).replace(' mi', ' miles').replace(' ft', ' feet')}.`
+          : `Total distance: ${Math.round(routeData.total_distance_miles)} miles.`
+      );
     }
     if (routeData.total_duration_minutes) {
       parts.push(`Estimated time: ${formatDuration(routeData.total_duration_minutes)}.`);
@@ -679,7 +684,7 @@ export default function RouteScreen() {
     
     let message = `🚗 ROUTECAST ROAD CONDITIONS\n\n`;
     message += `📍 ${routeData.origin} → ${routeData.destination}\n`;
-    message += `📏 ${routeData.total_distance_miles} mi | ⏱ ${routeData.total_duration_minutes ? formatDuration(routeData.total_duration_minutes) : 'N/A'}\n\n`;
+    message += `📏 ${Platform.OS === 'android' ? formatDistanceMiles(routeData.total_distance_miles) : `${routeData.total_distance_miles} mi`} | ⏱ ${routeData.total_duration_minutes ? formatDuration(routeData.total_duration_minutes) : 'N/A'}\n\n`;
     
     if (routeData.safety_score) {
       message += `🛡 Safety Score: ${routeData.safety_score.overall_score}/100 (${routeData.safety_score.risk_level.toUpperCase()})\n`;
@@ -757,7 +762,9 @@ export default function RouteScreen() {
       <View style={styles.statsBar}>
         <View style={styles.statItem}>
           <Ionicons name="speedometer-outline" size={16} color="#60a5fa" />
-          <Text style={styles.statValue}>{routeData.total_distance_miles ? `${Math.round(routeData.total_distance_miles)} mi` : '--'}</Text>
+          <Text style={styles.statValue}>{Platform.OS === 'android'
+                ? formatDistanceMiles(routeData.total_distance_miles)
+                : routeData.total_distance_miles ? `${Math.round(routeData.total_distance_miles)} mi` : '--'}</Text>
         </View>
         <View style={styles.statDivider} />
         <View style={styles.statItem}>
@@ -1163,7 +1170,7 @@ export default function RouteScreen() {
                     <Text style={styles.stepInstruction}>{step.instruction}</Text>
                     <Text style={styles.stepRoad}>{step.road_name}</Text>
                     <View style={styles.stepMeta}>
-                      <Text style={styles.stepDistance}>{step.distance_miles} mi</Text>
+                      <Text style={styles.stepDistance}>{Platform.OS === 'android' ? formatDistanceMiles(step.distance_miles) : `${step.distance_miles} mi`}</Text>
                       {step.road_condition && (
                         <View style={[styles.stepConditionBadge, { backgroundColor: step.road_condition.color }]}>
                           <Text style={styles.stepConditionText}>
