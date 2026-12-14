@@ -67,6 +67,21 @@ def _normalize_inputs_starlink(horizon_south_deg: int, canopy_pct: int):
     return horizon, canopy
 
 
+def legacy_bar_estimate(score: float) -> str:
+    """Legacy heuristic category, not calibrated reception or measured bars.
+
+    Keep thresholds unchanged for existing clients. Android's evidence-only
+    connectivity screen does not consume this model.
+    """
+    if score >= 0.65:
+        return "3+ bars"
+    if score >= 0.45:
+        return "2-3 bars"
+    if score >= 0.22:
+        return "1-2 bars"
+    return "no signal"
+
+
 def cell_bars_probability(
     carrier: str,
     tower_distance_km: float,
@@ -112,19 +127,8 @@ def cell_bars_probability(
     prob = prob * carrier_multiplier
     prob = max(0.0, min(1.0, prob))  # Clamp to [0.0, 1.0]
     
-    # Estimate bar count from probability
-    # Thresholds tuned to the realistic range produced by the distance/terrain heuristic:
-    # < 2 mi, low terrain  → 3+ bars; 2-5 mi moderate → 2-3 bars;
-    # 5-9 mi / high terrain → 1-2 bars; > 10 mi remote → possible no signal
-    if prob >= 0.65:
-        bar_estimate = "3+ bars"
-    elif prob >= 0.45:
-        bar_estimate = "2-3 bars"
-    elif prob >= 0.22:
-        bar_estimate = "1-2 bars"
-    else:
-        bar_estimate = "no signal"
-    
+    bar_estimate = legacy_bar_estimate(prob)
+
     # Explanation (distance converted to miles for US audience)
     reasons = []
     if distance > 3:  # > ~1.9 miles
