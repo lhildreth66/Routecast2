@@ -76,6 +76,11 @@ export const SmartDelayRegistration: React.FC<SmartDelayRegistrationProps> = ({
     }
   }, [requestPermissions, registerToken, subscriptionId]);
 
+  const handleClose = useCallback(() => {
+    setStep('welcome');
+    onClose();
+  }, [onClose]);
+
   const handleRegisterTrip = useCallback(async () => {
     if (!plannedDepartureLocal || !routeWaypoints.length) {
       Alert.alert('Error', 'Planned departure time and route waypoints required');
@@ -114,12 +119,9 @@ export const SmartDelayRegistration: React.FC<SmartDelayRegistrationProps> = ({
     destinationName,
     registrationError,
     onSuccess,
+    handleClose,
   ]);
 
-  const handleClose = useCallback(() => {
-    setStep('welcome');
-    onClose();
-  }, [onClose]);
 
   if (!visible) {
     return null;
@@ -169,7 +171,7 @@ export const SmartDelayRegistration: React.FC<SmartDelayRegistrationProps> = ({
 
                 <TouchableOpacity
                   style={styles.primaryButton}
-                  onPress={handleRequestPermissions}
+                  onPress={() => { void handleRequestPermissions(); }}
                 >
                   <Text style={styles.primaryButtonText}>
                     Enable Smart Delays
@@ -243,7 +245,7 @@ export const SmartDelayRegistration: React.FC<SmartDelayRegistrationProps> = ({
                     styles.primaryButton,
                     registrationLoading && styles.buttonDisabled,
                   ]}
-                  onPress={handleRegisterTrip}
+                  onPress={() => { void handleRegisterTrip(); }}
                   disabled={registrationLoading}
                 >
                   {registrationLoading ? (
