@@ -57,6 +57,21 @@ untouched and are not imported automatically. Height is required in truck mode
 and converted to decimal feet without silently falling back to 13.6.
 24 Home and GPS-origin tests passed. Verify scrolling, wrapping and restart.
 
+### Android connectivity evidence and limits (30–37)
+
+Starlink lookup uses the selected location for mapped obstacles within 75 m.
+Four compass sectors and overhead are assessed on site. No outage prediction.
+Cellular lookup measures great-circle distance only to explicitly tagged mobile
+sites for the chosen operator within 10 km. Missing records mean unknown.
+Four new fixture tests passed. Verify real operator tags and map links on Android.
+- [USGS EPQS](https://www.usgs.gov/faqs/how-accurate-are-elevations-generated-elevation-point-query-service-national-map)
+  provides interpolated terrain height. One point cannot establish obstruction
+  without a path profile, antenna height and a confirmed serving site.
+- [FCC downloads](https://help.bdc.fcc.gov/hc/en-us/articles/43909220634651-How-to-Download-Mobile-Broadband-Coverage-Data-from-the-FCC-s-National-Broadband-Map-Step-by-Step-Instructions)
+  provide carrier coverage datasets. [Modeled coverage](https://help.bdc.fcc.gov/hc/en-us/articles/13532984820379-What-s-on-the-National-Broadband-Map)
+  is not measured bars. No local coverage dataset or validated signal model was
+  found. Link to FCC and carrier maps instead of reporting simulated probabilities.
+
 ## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
@@ -192,14 +207,14 @@ update this register and push at each checkpoint.
 27. Wind Shelter auto local wind conditions - FIXED+TESTED (live forecast pending)
 28. Wind Shelter visual compass - FIXED+TESTED (live forecast pending)
 29. Wind Shelter verify shelter/wind-reduction calc, no fabricated terrain - FIXED+TESTED (live forecast pending)
-30. Starlink GPS functionality (ignores coords) - NOT STARTED
-31. Starlink obstruction methodology (not south-only) - NOT STARTED
-32. Starlink simplify canopy/obstruction inputs - NOT STARTED
-33. Starlink actionable recs + disclose limitations - NOT STARTED
-34. Cellular replace simulated tower distances - NOT STARTED
-35. Cellular investigate real terrain elevation data - NOT STARTED
-36. Cellular carrier-specific predictions - NOT STARTED
-37. Cellular investigate free FCC coverage data - NOT STARTED
+30. Starlink GPS functionality (ignores coords) - FIXED+TESTED (map coverage unverified)
+31. Starlink obstruction methodology (not south-only) - FIXED+TESTED (map coverage unverified)
+32. Starlink simplify canopy/obstruction inputs - FIXED+TESTED (map coverage unverified)
+33. Starlink actionable recs + disclose limitations - FIXED+TESTED (map coverage unverified)
+34. Cellular replace simulated tower distances - FIXED+TESTED (map coverage unverified)
+35. Cellular investigate real terrain elevation data - TESTED (source investigation below)
+36. Cellular carrier-specific predictions - PARTIAL (carrier maps and site matching, no signal prediction)
+37. Cellular investigate free FCC coverage data - TESTED (source investigation below)
 38. Campsite Index Automatic mode server failure - FIXED+TESTED (Android fallback, device verification pending)
 39. Campsite Index independent error handling per source - FIXED+TESTED (Android fallback, device verification pending)
 40. Campsite Index Back button overlaps status bar - FIXED (phone check pending)

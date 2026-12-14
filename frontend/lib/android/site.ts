@@ -1,3 +1,4 @@
+import type { Point } from './connectivity';
 import axios from 'axios';
 
 export function decimal(value: string, max = Infinity) {
@@ -70,14 +71,19 @@ export function mappedSite(data: {elements?: {tags?:Record<string,string>}[]; re
 export async function nearby(lat:string, lon:string) {
   const around = '(around:200,'+Number(lat).toFixed(4)+','+Number(lon).toFixed(4)+')';
   const query = '[out:json][timeout:5];(way[highway]'+around+';way[natural~"^(wood|tree_row)$"]'+around+';way[landuse=forest]'+around+';);out tags;';
+  try { return mappedSite({elements:await queryMap(query)}); }
+  catch { return {}; }
+}
+
+export async function queryMap(query:string):Promise<Point[]> {
   for (const host of ['overpass-api.de','overpass.kumi.systems']) {
     try {
       const res = await axios.post('https://'+host+'/api/interpreter', 'data='+encodeURIComponent(query),
         {timeout:6000, headers:{'Content-Type':'application/x-www-form-urlencoded'}});
-      if (Array.isArray(res.data?.elements) && !res.data.remark) return mappedSite(res.data);
+      if (Array.isArray(res.data?.elements) && !res.data.remark) return res.data.elements;
     } catch { /* Try the existing alternate mirror. */ }
   }
-  return {};
+  throw Error('Map data unavailable');
 }
 
 export async function loadSite(wind:()=>Promise<Wind>, map:()=>Promise<MapData>): Promise<Wind & MapData> {

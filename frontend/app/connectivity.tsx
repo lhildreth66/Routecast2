@@ -1,3 +1,4 @@
+import Connections from '../lib/android/Connections';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, Modal, ActivityIndicator, Platform, ScrollView, Alert } from 'react-native';
 import axios from 'axios';
@@ -10,7 +11,9 @@ import LocationSearchBox from '../lib/components/LocationSearchBox';
 
 type ConnectivityTab = 'cell' | 'starlink';
 
-export default function ConnectivityScreen() {
+export default Platform.OS === 'android' ? Connections : ConnectivityScreen;
+
+function ConnectivityScreen() {
   const router = useRouter();
 
   // ── Location (manual search + explicit GPS only) ────────────────────
