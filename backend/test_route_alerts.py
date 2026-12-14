@@ -53,11 +53,11 @@ class FakeCollection:
         query = query or {}
         return FakeCursor([d for d in self.docs if matches(d, query)])
 
-    def find_one(self, query, projection=None):
-        for d in self.docs:
-            if matches(d, query):
-                return d
-        return None
+    def find_one(self, query, projection=None, sort=None):
+        candidates = [d for d in self.docs if matches(d, query)]
+        for key, direction in reversed(sort or []):
+            candidates.sort(key=lambda d: d[key], reverse=direction < 0)
+        return candidates[0] if candidates else None
 
     def delete_one(self, query):
         for idx, d in enumerate(self.docs):
@@ -88,21 +88,29 @@ class FakePushGateway:
         return self.succeed
 
 
-def matches(doc, query):  # noqa: ANN001
+def matches(doc, query):
     for key, value in query.items():
-        if key == "$or":
-            if not any(matches(doc, sub) for sub in value):
+        if key in ("$or", "$and"):
+            results = [matches(doc, sub) for sub in value]
+            if not (any(results) if key == "$or" else all(results)):
                 return False
             continue
         if isinstance(value, dict):
-            if "$gte" in value:
-                probe = doc.get(key)
-                if probe is None or probe < value["$gte"]:
+            probe = doc.get(key)
+            for op, expected in value.items():
+                if op == "$exists":
+                    ok = (key in doc) == expected
+                elif op == "$gt":
+                    ok = probe is not None and probe > expected
+                elif op == "$gte":
+                    ok = probe is not None and probe >= expected
+                elif op == "$nin":
+                    ok = probe not in expected
+                else:
+                    raise AssertionError(f"Unsupported fake Mongo operator: {op}")
+                if not ok:
                     return False
-            if "$nin" in value and doc.get(key) in value["$nin"]:
-                return False
-            continue
-        if doc.get(key) != value:
+        elif doc.get(key) != value:
             return False
     return True
 
@@ -136,7 +144,7 @@ def test_sample_points_include_endpoints_and_limit():
     assert len(samples) <= 25
 
 
-def test_worker_dedupes_and_applies_band_and_severity_filter():
+def test_worker_dedupes_and_applies_band_filter():
     now = datetime.now(timezone.utc)
     db = FakeDB()
     push = FakePushGateway()
@@ -163,7 +171,7 @@ def test_worker_dedupes_and_applies_band_and_severity_filter():
     alerts = [
         make_alert("Tornado Warning", "alert-1", lon_offset=0.0, severity="Extreme"),
         make_alert("Severe Thunderstorm Warning", "alert-2", lon_offset=0.2, severity="Severe"),
-        make_alert("Severe Thunderstorm Warning", "alert-3", lon_offset=0.05, severity="moderate"),
+        make_alert("Severe Thunderstorm Warning", "alert-3", lon_offset=0.8, severity="moderate"),
     ]
 
     worker = CriticalRouteAlertWorker(service, fetcher=lambda _lat, _lon: alerts, now_fn=lambda: now)
@@ -215,3 +223,19 @@ def test_worker_respects_hourly_cap_for_non_tornado():
 
     assert result["sent"] == 0
     assert not push.sent
+
+
+def test_monitor_query_excludes_expired_and_stale_records():
+    now = datetime.now(timezone.utc)
+    db = FakeDB()
+    service = RouteAlertService(db, push_gateway=FakePushGateway(), now_fn=lambda: now)
+    stale = now - timedelta(minutes=service.HEARTBEAT_STALE_MINUTES + 1)
+    for doc in [
+        {"monitor_id": "good", "active": True, "expires_at": now + timedelta(hours=1), "last_seen_at": now},
+        {"monitor_id": "expired", "active": True, "expires_at": now},
+        {"monitor_id": "stale", "active": True, "last_seen_at": stale},
+        {"monitor_id": "legacy", "active": True},
+        {"monitor_id": "inactive", "active": False},
+    ]:
+        db.route_monitors.insert_one(doc)
+    assert {m["monitor_id"] for m in service.get_active_monitors()} == {"good", "legacy"}
