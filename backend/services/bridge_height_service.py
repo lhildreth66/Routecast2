@@ -12,6 +12,7 @@ from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from math import radians, sin, cos, sqrt, atan2, ceil
 import os
+from services.overpass_validation import validate_overpass_payload
 
 # ── simple TTL result cache ────────────────────────────────────────────────────
 # Keyed by MD5(polyline + height-bucket).  Avoids repeat Overpass calls for the
@@ -215,8 +216,8 @@ async def query_overpass_for_clearances(
                 )
 
                 if response.status_code == 200:
-                    data = response.json()
-                    results = data.get("elements", [])
+                    data = validate_overpass_payload(response.json(), geometry="bridge")
+                    results = data["elements"]
                     any_endpoint_succeeded = True
                     break
 
@@ -310,7 +311,7 @@ def extract_bridge_data(elements: List[Dict], route_points: List[Tuple[float, fl
         # Get center point of the way
         nodes = elem.get("nodes", [])
         way_coords = [node_coords.get(n) for n in nodes if n in node_coords]
-        way_coords = [c for c in way_coords if c and c[0] and c[1]]
+        way_coords = [c for c in way_coords if c is not None and c[0] is not None and c[1] is not None]
 
         if not way_coords:
             continue
