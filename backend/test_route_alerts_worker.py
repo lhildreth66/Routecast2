@@ -15,7 +15,7 @@ class FakePushGateway:
         self.should_send = should_send
         self.sent = 0
 
-    def send(self, token, title, body, data=None):
+    def send(self, token, title, body, data=None, **kwargs):
         if self.should_send:
             self.sent += 1
             return True
@@ -36,17 +36,23 @@ class InMemoryService:
         self.monitors = []
         self.current_route_id: str | None = None
 
-    def get_active_monitors(self):
-        return self.monitors
+    def get_active_monitors(self, limit=200):
+        return self.monitors[:limit]
 
-    def has_sent(self, route_signature_val, route_id, alert_id, band):
+    def has_sent(self, route_signature_val, route_id, alert_id, band, monitor_id=None):
         return any(
             s["route_signature"] == route_signature_val
             and s["route_id"] == route_id
             and s["alert_id"] == alert_id
             and s["band"] == band
+            and (monitor_id is None or s["monitor_id"] == monitor_id)
             for s in self.sent
         )
+
+    def has_sent_recent_alert(self, alert_id, monitor_id, *, minutes):
+        cutoff = self.now(timezone.utc) - timedelta(minutes=minutes)
+        return any(s["monitor_id"] == monitor_id and s["alert_id"] == alert_id
+                   and s["sent_at"] >= cutoff for s in self.sent)
 
     def count_recent(self, monitor_id, minutes=60, exclude_events=None):
         cutoff = self.now(timezone.utc) - timedelta(minutes=minutes)
@@ -143,7 +149,7 @@ def test_band_logic():
     assert worker._band_for_distance(16) is None
 
 
-def test_dedupe_allows_b_then_a(monkeypatch):
+def test_same_id_cooldown_applies_when_approaching_alert(monkeypatch):
     now = datetime(2024, 1, 1, tzinfo=timezone.utc)
 
     def now_fn(tz=None):
@@ -162,10 +168,11 @@ def test_dedupe_allows_b_then_a(monkeypatch):
     result1 = worker._process_monitor(monitor)
     assert result1["sent"] == 1
 
-    # Second pass closer (within_5) should send again
+    # Existing production policy suppresses the same ID for six hours, even when closer.
     monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 3.0)
     result2 = worker._process_monitor(monitor)
-    assert result2["sent"] == 1
+    assert result2["sent"] == 0
+    assert result2["alerts_suppressed_already_sent"] == 1
 
 
 def test_dedupe_blocks_a_then_b(monkeypatch):
@@ -189,7 +196,7 @@ def test_dedupe_blocks_a_then_b(monkeypatch):
     monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 10.0)
     result2 = worker._process_monitor(monitor)
     assert result2["sent"] == 0
-    assert result2["skipped_dedupe"] >= 1
+    assert result2["alerts_suppressed_already_sent"] >= 1
 
 
 def test_hourly_cap_and_tornado(monkeypatch):
@@ -293,3 +300,43 @@ def test_timeout_is_skipped(monkeypatch):
     assert result["nws_calls"] == 1
     assert result["alerts_seen"] == 0
     assert result["sent"] == 0
+
+
+def test_duplicate_candidates_do_not_consume_hourly_cap(monkeypatch):
+    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    service = InMemoryService(now_fn=lambda tz=None: now)
+    monitor = make_monitor()
+    service.current_route_id = monitor["route_id"]
+    first, second = make_alert(alert_id="one"), make_alert(alert_id="two")
+    worker = CriticalRouteAlertWorker(service, fetcher=lambda *_: [first, first, second])
+    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 3.0)
+    result = worker._process_monitor(monitor)
+    assert result["sent"] == 2
+    assert {entry["alert_id"] for entry in service.sent} == {"one", "two"}
+
+
+def test_tornado_bypasses_monitor_cooldown(monkeypatch):
+    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    service = InMemoryService(now_fn=lambda tz=None: now)
+    monitor = make_monitor()
+    service.current_route_id = monitor["route_id"]
+    monkeypatch.setattr(service, "monitor_within_cooldown", lambda *_: (True, now))
+    worker = CriticalRouteAlertWorker(service, fetcher=lambda *_: [
+        make_alert(alert_id="ordinary"), make_alert(event="Tornado Warning", alert_id="tornado"),
+    ])
+    monkeypatch.setattr(worker, "_distance_to_alert", lambda p, a: 3.0)
+    result = worker._process_monitor(monitor)
+    assert result["sent"] == 1
+    assert service.sent[0]["alert_id"] == "tornado"
+
+
+def test_recent_alert_lookup_respects_monitor_and_six_hour_window():
+    now = datetime(2024, 1, 1, 12, tzinfo=timezone.utc)
+    service = InMemoryService(now_fn=lambda tz=None: now)
+    service.sent = [
+        {"monitor_id": "m1", "alert_id": "fresh", "sent_at": now - timedelta(minutes=359)},
+        {"monitor_id": "m1", "alert_id": "old", "sent_at": now - timedelta(minutes=361)},
+    ]
+    assert service.has_sent_recent_alert("fresh", "m1", minutes=360)
+    assert not service.has_sent_recent_alert("old", "m1", minutes=360)
+    assert not service.has_sent_recent_alert("fresh", "m2", minutes=360)
