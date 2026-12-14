@@ -1,5 +1,9 @@
 """Conservative validation for safety-sensitive Overpass lookups."""
+import asyncio
+import logging
 import math
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidOverpassPayload(ValueError):
@@ -57,3 +61,30 @@ def validate_overpass_payload(payload, *, geometry="center"):
                 ):
                     raise InvalidOverpassPayload("Incomplete bridge way geometry")
     return payload
+
+
+async def fetch_validated_overpass(post, urls, *, geometry="center",
+                                  total_timeout=40.0, attempt_timeout=15.0):
+    """Try mirrors within a single wall-clock budget, accepting valid data only.
+
+    The callable must accept a URL and return an HTTP response. Cancellation of
+    the calling task is propagated. No error payload is cached or returned as
+    a successful empty result.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + total_timeout
+    last_error = None
+    for url in urls:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
+        try:
+            response = await asyncio.wait_for(
+                post(url), timeout=min(attempt_timeout, remaining)
+            )
+            response.raise_for_status()
+            return validate_overpass_payload(response.json(), geometry=geometry)
+        except Exception as exc:
+            last_error = exc
+            logger.warning("Safety lookup mirror failed: %s (%s)", url, type(exc).__name__)
+    raise InvalidOverpassPayload("No complete Overpass response within lookup deadline") from last_error
