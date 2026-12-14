@@ -42,6 +42,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, usePathname, useRootNavigationState } from 'expo-router';
 import axios from 'axios';
+import { heightFt, routeFields, savedKey, mergeRoutes } from '../lib/android/home';
+import { buildUrl } from '../lib/apiConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { format } from 'date-fns';
@@ -96,6 +98,14 @@ interface AutocompleteSuggestion {
 
 export default function HomeScreen() {
   const { user, isAuthenticated, accessToken, isPremium, isLoading: authLoading, hasHydrated, refreshUser, refreshAccessToken } = useAuth();
+  const android = Platform.OS === 'android';
+  const account = android ? user?.user_id : undefined;
+  const recentKey = account ? savedKey(RECENT_ROUTES_KEY,account) : RECENT_ROUTES_KEY;
+  const favoriteKey = account ? savedKey(FAVORITES_KEY,account) : FAVORITES_KEY;
+  const scrollHome = React.useRef<ScrollView>(null);
+  const selection = React.useRef(0);
+  const [feet,setFeet] = useState('');
+  const [inches,setInches] = useState('');
   const insets = useSafeAreaInsets();
   const isMobileWeb = IS_WEB && SCREEN_WIDTH < 768;
   const pathname = usePathname();
@@ -389,10 +399,35 @@ export default function HomeScreen() {
   };
 
   useEffect(() => {
-    fetchRecentRoutes();
-    fetchFavoriteRoutes();
-    loadCachedRoute();
-  }, []);
+    if (!android) {
+      fetchRecentRoutes();
+      fetchFavoriteRoutes();
+      loadCachedRoute();
+      return;
+    }
+    let active = true;
+    setFavoriteRoutes([]);
+    setRecentRoutes([]);
+    if (!account || !accessToken) return;
+    const load = async (key:string) => {
+      const raw = await AsyncStorage.getItem(key);
+      const arr = JSON.parse(raw || '[]');
+      return (Array.isArray(arr) ? arr : []) as SavedRoute[];
+    };
+    load(favoriteKey).then(list=>{if(active) setFavoriteRoutes(list);}).catch(()=>{});
+    load(recentKey).then(list=>{if(active) setRecentRoutes(list.slice(0,5));}).catch(()=>{});
+    axios.get(buildUrl('routes/history'), {
+      headers:{ Authorization:'Bearer '+accessToken },timeout:8000,
+    }).then(async ({data})=>{
+      if (!Array.isArray(data) || !data.length) return;
+      const merged=mergeRoutes(await load(recentKey),data as SavedRoute[]);
+      if (active) {
+        setRecentRoutes(merged.slice(0,5));
+        await AsyncStorage.setItem(recentKey,JSON.stringify(merged));
+      }
+    }).catch(()=>{ /* Device history stays usable offline. */ });
+    return ()=>{active=false;};
+  }, [account,android ? accessToken : null]);
 
   const loadCachedRoute = async () => {
     try {
@@ -419,12 +454,14 @@ export default function HomeScreen() {
       return;
     }
 
+    const version = selection.current;
     setAutocompleteLoading(true);
     try {
       const response = await axios.get(`${API_BASE}/api/geocode/autocomplete`, {
         params: { query, limit: 5 }
       });
       
+      if (android && version !== selection.current) return;
       if (type === 'origin') {
         setOriginSuggestions(response.data);
         setShowOriginSuggestions(response.data.length > 0);
@@ -445,6 +482,7 @@ export default function HomeScreen() {
   const stopDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleOriginChange = (text: string) => {
+    if (android) selection.current++;
     setOrigin(text);
     // Manual typing always overrides a prior "Use My Current Location" selection — the
     // entered address must be preserved as-is, never silently replaced by stale GPS coords.
@@ -464,6 +502,7 @@ export default function HomeScreen() {
   // coordinates as the origin, while keeping "Current Location" as the visible origin text —
   // the same existing expo-location pattern used by free-camping.tsx/connectivity.tsx/etc.
   const useCurrentLocationForOrigin = async () => {
+    const version = selection.current;
     setOriginLocationLoading(true);
     try {
       const { status } = await requestPermission();
@@ -476,6 +515,7 @@ export default function HomeScreen() {
         return;
       }
       const location = await getPosition({ accuracy: Location.Accuracy.Balanced });
+      if (android && version !== selection.current) return;
       setOriginCoords({ lat: location.coords.latitude, lon: location.coords.longitude });
       setOriginIsCurrentLocation(true);
       setOrigin('Current Location');
@@ -505,6 +545,7 @@ export default function HomeScreen() {
   };
 
   const selectOriginSuggestion = (suggestion: AutocompleteSuggestion) => {
+    if (android) selection.current++;
     setOrigin(suggestion.place_name);
     setOriginIsCurrentLocation(false);
     setOriginCoords(null);
@@ -555,7 +596,7 @@ export default function HomeScreen() {
       const routes: SavedRoute[] = (response.data || []).slice(0, 10);
       if (routes.length > 0) {
         setRecentRoutes(routes.slice(0, 5));
-        try { await AsyncStorage.setItem(RECENT_ROUTES_KEY, JSON.stringify(routes)); } catch {}
+        try { await AsyncStorage.setItem(recentKey, JSON.stringify(routes)); } catch {}
         return;
       }
     } catch (err) {
@@ -563,7 +604,7 @@ export default function HomeScreen() {
     }
     // 2. Fall back to AsyncStorage
     try {
-      const raw = await AsyncStorage.getItem(RECENT_ROUTES_KEY);
+      const raw = await AsyncStorage.getItem(recentKey);
       if (raw) {
         const local: SavedRoute[] = JSON.parse(raw);
         setRecentRoutes(local.slice(0, 5));
@@ -572,8 +613,9 @@ export default function HomeScreen() {
   };
 
   const saveToLocalRecents = async (org: string, dest: string, stps: StopPoint[]) => {
+    if (android && !account) return;
     try {
-      const raw = await AsyncStorage.getItem(RECENT_ROUTES_KEY);
+      const raw = await AsyncStorage.getItem(recentKey);
       const existing: SavedRoute[] = raw ? JSON.parse(raw) : [];
       const entry: SavedRoute = {
         id: String(Date.now()),
@@ -587,7 +629,7 @@ export default function HomeScreen() {
       const deduped = [entry, ...existing.filter(
         (r) => !(r.origin === org && r.destination === dest)
       )].slice(0, 10);
-      await AsyncStorage.setItem(RECENT_ROUTES_KEY, JSON.stringify(deduped));
+      await AsyncStorage.setItem(recentKey, JSON.stringify(deduped));
       setRecentRoutes(deduped.slice(0, 5));
     } catch { /* non-fatal */ }
   };
@@ -599,7 +641,7 @@ export default function HomeScreen() {
       const routes: SavedRoute[] = response.data || [];
       if (routes.length > 0) {
         setFavoriteRoutes(routes);
-        try { await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(routes)); } catch {}
+        try { await AsyncStorage.setItem(favoriteKey, JSON.stringify(routes)); } catch {}
         return;
       }
     } catch (err) {
@@ -607,7 +649,7 @@ export default function HomeScreen() {
     }
     // 2. Fall back to AsyncStorage
     try {
-      const raw = await AsyncStorage.getItem(FAVORITES_KEY);
+      const raw = await AsyncStorage.getItem(favoriteKey);
       if (raw) {
         const local: SavedRoute[] = JSON.parse(raw);
         setFavoriteRoutes(local);
@@ -618,6 +660,11 @@ export default function HomeScreen() {
   const handleGetWeather = async () => {
     if (!origin.trim() || !destination.trim()) {
       setError('Please enter both origin and destination');
+      return;
+    }
+    const measured = heightFt(feet,inches);
+    if (android && truckerMode && measured === null) {
+      setError('Enter measured height in whole feet and inches below 12. Enter 0 for no extra inches.');
       return;
     }
     if (!hasUsableOrigin(origin, originIsCurrentLocation, originCoords)) {
@@ -640,7 +687,7 @@ export default function HomeScreen() {
         stops: stops,
         vehicle_type: vehicleType,
         trucker_mode: truckerMode,
-        vehicle_height_ft: truckerMode ? parseFloat(vehicleHeight) || 13.6 : null,
+        vehicle_height_ft: truckerMode ? (android ? measured : parseFloat(vehicleHeight) || 13.6) : null,
       };
 
       const savedPushToken = await AsyncStorage.getItem('expoPushToken');
@@ -745,6 +792,24 @@ export default function HomeScreen() {
   };
 
   const handleRecentRoute = (route: SavedRoute) => {
+    if (android) {
+      const fields = routeFields(route);
+      if (!fields) return setError('Select a starting address for this route.');
+      selection.current++;
+      if (originDebounceRef.current) clearTimeout(originDebounceRef.current);
+      if (destDebounceRef.current) clearTimeout(destDebounceRef.current);
+      Keyboard.dismiss();
+      setOriginIsCurrentLocation(fields.current);
+      setOriginCoords(fields.coords);
+      setOrigin(fields.origin);
+      setDestination(fields.destination);
+      setStops(fields.stops);
+      setShowOriginSuggestions(false);
+      setShowDestSuggestions(false);
+      setError('');
+      scrollHome.current?.scrollTo({y:0,animated:true});
+      return;
+    }
     setOrigin(route.origin);
     setDestination(route.destination);
     if (route.stops) {
@@ -761,6 +826,7 @@ export default function HomeScreen() {
       setError('Current Location trips can\'t be saved as a favorite \u2014 enter a starting address instead.');
       return;
     }
+    if (android && !account) return setError('Sign in before saving a favorite.');
     const newFav: SavedRoute = {
       id: String(Date.now()),
       origin: origin.trim(),
@@ -771,14 +837,20 @@ export default function HomeScreen() {
     };
     // Optimistic local save – always works even without backend
     try {
-      const raw = await AsyncStorage.getItem(FAVORITES_KEY);
+      const raw = await AsyncStorage.getItem(favoriteKey);
       const existing: SavedRoute[] = raw ? JSON.parse(raw) : [];
       const deduped = [newFav, ...existing.filter(
         (f) => !(f.origin === newFav.origin && f.destination === newFav.destination)
       )];
-      await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(deduped));
+      await AsyncStorage.setItem(favoriteKey, JSON.stringify(deduped));
       setFavoriteRoutes(deduped);
-    } catch { /* non-fatal */ }
+      if (android) {
+        setError('');
+        setShowFavorites(true);
+        Alert.alert('Favorite saved','Saved on this device for your account.');
+      }
+    } catch { if (android) setError('Could not save this favorite on the device.'); }
+    if (android) return; // The shared favorites endpoint has no account filter.
     // Fire-and-forget backend save
     try {
       await axios.post(`${API_BASE}/api/routes/favorites`, {
@@ -794,13 +866,14 @@ export default function HomeScreen() {
   const removeFavorite = async (id: string) => {
     // Optimistic local remove first
     try {
-      const raw = await AsyncStorage.getItem(FAVORITES_KEY);
+      const raw = await AsyncStorage.getItem(favoriteKey);
       const existing: SavedRoute[] = raw ? JSON.parse(raw) : [];
       const updated = existing.filter((f) => f.id !== id);
-      await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(updated));
+      await AsyncStorage.setItem(favoriteKey, JSON.stringify(updated));
       setFavoriteRoutes(updated);
-    } catch { /* non-fatal */ }
-    // Fire-and-forget backend delete
+    } catch { if (android) setError('Could not remove this favorite.'); }
+    if (android) return;
+    // Fire-and-forget backend delete (legacy clients only)
     try {
       await axios.delete(`${API_BASE}/api/routes/favorites/${id}`);
     } catch (err) {
@@ -1082,6 +1155,7 @@ export default function HomeScreen() {
           style={styles.keyboardView}
         >
           <ScrollView
+            ref={android ? scrollHome : undefined}
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -1150,7 +1224,7 @@ export default function HomeScreen() {
                   )}
                   {origin.length > 0 && (
                     <TouchableOpacity 
-                      onPress={() => { setOrigin(''); setOriginIsCurrentLocation(false); setOriginCoords(null); setOriginSuggestions([]); setShowOriginSuggestions(false); }} 
+                      onPress={() => { if (android) selection.current++; setOrigin(''); setOriginIsCurrentLocation(false); setOriginCoords(null); setOriginSuggestions([]); setShowOriginSuggestions(false); }}
                       style={styles.clearButton}
                       data-testid="clear-origin-btn"
                     >
@@ -1349,7 +1423,12 @@ export default function HomeScreen() {
                     <Ionicons name="resize-outline" size={20} color="#f59e0b" />
                     <Text style={styles.vehicleHeightLabel}>Vehicle Height</Text>
                   </View>
-                  <View style={styles.vehicleHeightInputRow}>
+                  {android ? <View style={styles.vehicleHeightInputRow}>
+                    <TextInput style={styles.vehicleHeightInput} value={feet} onChangeText={setFeet} accessibilityLabel="Vehicle feet" keyboardType="number-pad"/>
+                    <Text style={styles.vehicleHeightUnit}>ft</Text>
+                    <TextInput style={styles.vehicleHeightInput} value={inches} onChangeText={setInches} accessibilityLabel="Vehicle inches" keyboardType="decimal-pad"/>
+                    <Text style={styles.vehicleHeightUnit}>in</Text>
+                  </View> : <View style={styles.vehicleHeightInputRow}>
                     <TextInput
                       style={styles.vehicleHeightInput}
                       value={vehicleHeight}
@@ -1359,7 +1438,7 @@ export default function HomeScreen() {
                       placeholderTextColor="#6b7280"
                     />
                     <Text style={styles.vehicleHeightUnit}>feet</Text>
-                  </View>
+                  </View>}
                   <Text style={styles.vehicleHeightHint}>Enter total height for bridge clearance alerts</Text>
                 </View>
               )}
@@ -1422,6 +1501,9 @@ export default function HomeScreen() {
                 )}
               </TouchableOpacity>
 
+              {android && <TouchableOpacity onPress={addToFavorites} style={{paddingVertical:14,alignItems:'center'}}>
+                <Text style={{color:'#fcd34d',fontWeight:'700'}}>♡ Save to Favorites</Text>
+              </TouchableOpacity>}
               {/* Feature Access */}
               {Platform.OS === 'ios' ? (
                 // iOS: prominent 2-column feature card grid
@@ -1461,7 +1543,7 @@ export default function HomeScreen() {
                     <View style={styles.quickAccessIconCircle}>
                       <Ionicons name="bonfire" size={22} color="#10b981" />
                     </View>
-                    <Text style={styles.quickAccessText} numberOfLines={1}>Boondockers</Text>
+                    <Text style={styles.quickAccessText} numberOfLines={android ? undefined : 1}>Boondockers</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.quickAccessBtn}
@@ -1471,7 +1553,7 @@ export default function HomeScreen() {
                     <View style={styles.quickAccessIconCircle}>
                       <Ionicons name="bus" size={22} color="#f59e0b" />
                     </View>
-                    <Text style={styles.quickAccessText} numberOfLines={1}>Truck Drivers</Text>
+                    <Text style={styles.quickAccessText} numberOfLines={android ? undefined : 1}>Truck Drivers</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.quickAccessBtn}
@@ -1482,7 +1564,7 @@ export default function HomeScreen() {
                     <View style={styles.quickAccessIconCircle}>
                       <Ionicons name="help-circle" size={22} color="#8b5cf6" />
                     </View>
-                    <Text style={styles.quickAccessText} numberOfLines={1}>How To Use</Text>
+                    <Text style={styles.quickAccessText} numberOfLines={android ? undefined : 1}>How To Use</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -2621,7 +2703,7 @@ const styles = StyleSheet.create({
   },
   quickAccessBtn: {
     flex: 1,
-    aspectRatio: 1,
+    ...(Platform.OS === 'android' ? {paddingHorizontal:4} : {aspectRatio:1}),
     minHeight: 110,
     flexDirection: 'column',
     alignItems: 'center',

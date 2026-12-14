@@ -48,6 +48,15 @@ Wind uses the selected point for an explicit NWS grid lookup. Bearings indicate
 where wind comes from. No invented terrain or fixed reduction percentages.
 11 new tests pass. Verify live NWS coverage and screen layout on a phone.
 
+### Android Home route recovery and measured vehicle height (69–72)
+
+Use signed-in history, clear stale GPS and stops, and return to the form.
+Favorites now have a Save action. Android keeps them on-device per account because
+the existing server favorites collection is global. Legacy unscoped caches remain
+untouched and are not imported automatically. Height is required in truck mode
+and converted to decimal feet without silently falling back to 13.6.
+24 Home and GPS-origin tests passed. Verify scrolling, wrapping and restart.
+
 ## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
@@ -281,10 +290,10 @@ update this register and push at each checkpoint.
     Durham intersection as origin and confirm the pin and the route start.
 68. [CRITICAL] Bridge/Weather verify detection uses real geometry+height, never
     false-safe - FIXED+TESTED (commit 9fb58eca, see item 61).
-69. Home: recent routes don't repopulate origin/destination - NOT STARTED
-70. Home: restore Favorites save - NOT STARTED
-71. Home: truncated Boondockers/Tractor Trailer/How To Use buttons - NOT STARTED
-72. Home: split vehicle height feet/inches - NOT STARTED
+69. Home: recent routes don't repopulate origin/destination - FIXED+TESTED
+70. Home: restore Favorites save - FIXED+TESTED
+71. Home: truncated Boondockers/Tractor Trailer/How To Use buttons - FIXED (phone check pending)
+72. Home: split vehicle height feet/inches - FIXED+TESTED
 73. Push notifications disappear instead of opening alert (fg/bg/terminated) - FIXED+TESTED (Android device checks pending)
 
 ## Notes / findings log
