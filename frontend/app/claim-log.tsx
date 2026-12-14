@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import axios from 'axios';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Buffer } from 'buffer';
 import { API_BASE, buildUrl } from './apiConfig';
@@ -98,7 +98,9 @@ export default function ClaimLogScreen() {
       const payload = buildPayload();
       const res = await axios.post(buildUrl('claim-log/pdf'), payload, { responseType: 'arraybuffer' });
       const base64 = Buffer.from(res.data, 'binary').toString('base64');
-      const fileUri = `${FileSystem.cacheDirectory}claim_log_${routeId}.pdf`;
+      if (!FileSystem.cacheDirectory) throw new Error('File cache unavailable');
+      const safeRouteId = routeId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileUri = `${FileSystem.cacheDirectory}claim_log_${safeRouteId}.pdf`;
       await FileSystem.writeAsStringAsync(fileUri, base64, { encoding: FileSystem.EncodingType.Base64 });
       await Sharing.shareAsync(fileUri, {
         mimeType: 'application/pdf',
