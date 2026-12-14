@@ -7,7 +7,40 @@ Status values: FIXED | TESTED | PENDING | BLOCKED | NOT STARTED
 This file is the canonical register (supersedes the copy in the Copilot
 memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
 
-## END-OF-DAY STATUS (2026-12-13) - READ THIS FIRST WHEN RESUMING
+## Current checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
+
+Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
+Physical Android checks remain open. The Dec 13 report below is historical.
+Updated tally (73): 16 fixed/tested, 1 fixed awaiting phone check (64), 2 partial
+(13, 67), 1 blocked (59), 53 not started (1–4, 8, 14–56, 69–73).
+
+- All six foreground request paths now use frontend/lib/deviceLocation.ts. This covers
+  the shared search hook (15 screens), Free Camping, Terrain Shade, Android route
+  origin, radar and LocationDisplay. Other platforms forward their original Expo calls.
+- Android rechecks foreground permission on each tap, sharing simultaneous prompts.
+  After permission, reuse a valid in-memory or OS fix up to 15 seconds old with
+  reported accuracy of 100 m or better. The OS lookup gets 0.5 s, then balanced and
+  high accuracy watches get 4 s and 5 s. Concurrent callers share the work. Stop
+  watches on completion or timeout. Approximate-only permission may yield no suitable
+  fix. The 9.5 s timer budget excludes permission and is not a measured device latency.
+- GPS rows wrap and show six decimal places. Native reverse geocoding adds a city
+  (or subregion) and region when available without blocking coordinates. Free Camping
+  no longer presents hardcoded defaults as GPS. Terrain Shade now exposes refresh
+  on first open. Manual location labels and the route origin sentinel are preserved.
+- Local frontend Jest, in band: 572 passed / 1 failed at 5a049fa, 583 passed / 1 failed
+  after repair. All 11 new tests passed, including the rendered finder row. The same
+  billingGuards verifySuccessRoute failure remains off-limits. Used existing local
+  dependencies with React and react-test-renderer 19.1.0 isolated outside the repo.
+  Local TypeScript comparison found the same 17 diagnostics before and after, none
+  in changed files. No backend changes, builds or deployments.
+- Phone checks: time cold and warm starts across two finders, try denied permission,
+  approximate-only access, GPS off and retry, check movement after cache expiry,
+  verify small-screen/large-text wrapping and offline fallback, then check route
+  origin and radar centering. No phone timings or live geocoder results claimed.
+
+Next in the Dec 13 sequence: 38 and 39, then 73. Preserve Android-only scope.
+
+## Historical end-of-day status (2026-12-13)
 
 Branch: `routecast/android-repair-20261213` (base: android-v1.0.179 / 59f862eb). Backup branch:
 `backup/android-pre-repair-20261213`. Android only: no iOS, RevenueCat, TestFlight, Google Play
@@ -54,7 +87,7 @@ Durham intersection as origin and check the pin | 61 a failed bridge check shows
 be verified" message, never green | 57/58/11 truck restrictions and dump stations load (needs the
 backend deployed)
 
-### EXACT NEXT STEP TOMORROW
+### Original GPS plan (completed 2026-12-14)
 Start item 5 (GPS delays of up to 25 s), then 6, 7, 9, 10 as one GPS group:
 1. Find every place the frontend requests device location (search frontend/app for
    getCurrentPositionAsync, getLastKnownPositionAsync, requestForegroundPermissionsAsync).
@@ -80,12 +113,12 @@ update this register and push at each checkpoint.
 2. Camp Prep persist custom items/checked/deletions - NOT STARTED
 3. Camp Prep Reset Checklist button - NOT STARTED
 4. Camp Prep clipped heading - NOT STARTED
-5. GPS intermittent delays up to 25s - NOT STARTED
-6. GPS reuse recent accurate coords across features - NOT STARTED
-7. GPS timeouts/retry/dedupe - NOT STARTED
+5. GPS intermittent delays up to 25s - FIXED+TESTED (1e7fc958, phone checks above).
+6. GPS reuse recent accurate coords across features - FIXED+TESTED (1e7fc958, phone checks above).
+7. GPS timeouts/retry/dedupe - FIXED+TESTED (1e7fc958, phone checks above).
 8. Propane calculator input validation - NOT STARTED
-9. GPS truncated coordinates - NOT STARTED
-10. GPS display city/state - NOT STARTED
+9. GPS truncated coordinates - FIXED+TESTED (1e7fc958, phone checks above).
+10. GPS display city/state - FIXED+TESTED (1e7fc958, phone checks above).
 11. Dump Station HTTP 500 at every radius - FIXED+TESTED (commit a547edcf).
     Root cause: outer handler only caught httpx.HTTPError; JSON-decode failures from
     mirrors returning HTML error pages propagated as unhandled 500s. Broadened handler
