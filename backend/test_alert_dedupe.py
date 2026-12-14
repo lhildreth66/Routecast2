@@ -30,6 +30,7 @@ def _props(**over):
         "onset": "2026-12-13T18:00:00-05:00",
         "expires": "2026-12-14T06:00:00-05:00",
         "senderName": "NWS Raleigh NC",
+        "description": "Flooding possible near local rivers.",
     }
     base.update(over)
     return base
@@ -139,3 +140,33 @@ def test_endpoint_does_not_hide_a_different_area_or_expiry(monkeypatch):
     other_expiry = _alert("urn:oid:CCC.001", expires="2026-12-14T09:00:00-05:00")
     payload = _run_alerts_endpoint(monkeypatch, [[a, other_area, other_expiry]])
     assert len(payload["alerts"]) == 3
+
+
+def test_sparse_alerts_cannot_be_deduped_by_content():
+    assert alert_content_key({"event": "Flood Watch"}) is None
+    assert stable_fallback_alert_id({"event": "Flood Watch"}) != stable_fallback_alert_id({"event": "Flood Watch"})
+
+
+@pytest.mark.parametrize("change", [
+    {"description": "Different river at risk"},
+    {"instruction": "Evacuate immediately"},
+    {"severity": "Extreme"},
+    {"geometry": {"type": "Point", "coordinates": [-79, 36]}},
+    {"affectedZones": ["different-zone"]},
+])
+def test_warning_updates_keep_distinct_content_keys(change):
+    assert alert_content_key(_props(**change)) != alert_content_key(_props())
+
+
+def test_endpoint_distinct_description_retained(monkeypatch):
+    a = _alert("urn:oid:AAA.001")
+    b = _alert("urn:oid:BBB.001", description="A separate river is flooding")
+    payload = _run_alerts_endpoint(monkeypatch, [[a, b]])
+    assert len(payload["alerts"]) == 2
+
+
+def test_endpoint_sparse_distinct_ids_retained(monkeypatch):
+    a = _alert("urn:oid:AAA.001", senderName=None)
+    b = _alert("urn:oid:BBB.001", senderName=None)
+    payload = _run_alerts_endpoint(monkeypatch, [[a, b]])
+    assert len(payload["alerts"]) == 2
