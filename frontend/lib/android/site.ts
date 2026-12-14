@@ -17,6 +17,17 @@ export function campsite(values: string[]) {
   return { score: total % 2 === 0.5 ? Math.floor(total) : Math.round(total), parts };
 }
 
+// Monotonic model. Wind and slope run in the opposite direction to ratings.
+// Bound missing inputs without treating them as actual observations.
+export function possibleScores(values:string[]) {
+  const missing = values.filter(v=>!v.trim()).length;
+  if (!missing || missing === values.length) return null;
+  const bound = (limits:string[]) => campsite(values.map((v,i)=>v.trim() || limits[i]))?.score;
+  const low = bound(['40','0','25','0','0','0']);
+  const high = bound(['0','100','0','100','100','100']);
+  return low == null || high == null ? null : [low,high];
+}
+
 type Wind = { gust?: number; direction?: number };
 type MapData = { shade?: number; access?: number };
 type GridField = { uom?: string; values?: {validTime:string; value:number|null}[] };

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text } from 'react-native';
 import LocationSearchBox from '../components/LocationSearchBox';
 import { useLocationSearch } from '../useLocationSearch';
-import { campsite, loadSite, localWind, nearby } from './site';
+import { possibleScores, campsite, loadSite, localWind, nearby } from './site';
 import { Page, Field, Button, s } from './ui';
 
 const names = ['Wind gust (mph)','Shade (%)','Ground slope (%)','Road access (%)','Cell signal (%)','Road passability (%)'];
@@ -16,7 +16,7 @@ export default function Campsite() {
     {auto && <View style={s.card}>
       <Text style={s.heading}>Automatic lookup</Text>
       <LocationSearchBox {...location}/>
-      <Text style={s.note}>Look up sends this point to the US National Weather Service and OpenStreetMap Overpass. Check estimates against the site before scoring.</Text>
+      <Text style={s.note}>This lookup sends the selected point to the US National Weather Service and OpenStreetMap Overpass. Check estimates against the site before scoring.</Text>
     </View>}
     <Factors key={auto ? location.lat+','+location.lon : 'manual'} auto={auto} lat={location.lat} lon={location.lon}/>
   </Page>;
@@ -28,6 +28,7 @@ function Factors({auto,lat,lon}:{auto:boolean;lat:string;lon:string}) {
   const [busy,loading] = useState(false);
   const [show,display] = useState(false);
   const result = campsite(values);
+  const range = auto && !busy ? possibleScores(values) : null;
   async function lookup() {
     loading(true);
     display(false);
@@ -43,8 +44,12 @@ function Factors({auto,lat,lon}:{auto:boolean;lat:string;lon:string}) {
   }
   return <>
     {auto && <Button disabled={busy || !lat || !lon} label={busy ? 'Checking sources…' : report ? 'Look up again and reset entries' : 'Look up conditions'} onPress={lookup}/>}
-    {report && <Text style={s.body}>{report}</Text>}
-    {(!auto || report) && <View style={s.card}>
+    {!busy && report && <Text style={s.body}>{report}</Text>}
+    {range && <View style={s.card}>
+      <Text style={s.heading}>Possible score · {range[0]}–{range[1]} / 100</Text>
+      <Text style={s.note}>This range covers the lowest and highest scores possible with the missing fields. Add observations below to narrow it.</Text>
+    </View>}
+    {!busy && (!auto || report) && <View style={s.card}>
       <Text style={s.heading}>{auto ? 'Review and fill missing values' : 'Manual conditions'}</Text>
       <Text style={s.note}>Enter observed slope and shade. Rate road access, signal and passability from 0 (none) to 100 (excellent). No defaults for missing measurements.</Text>
       {names.map((label,i)=><Field key={label} label={label} value={values[i]} set={v=>{

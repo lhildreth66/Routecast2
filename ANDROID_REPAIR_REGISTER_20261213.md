@@ -2,10 +2,50 @@
 
 Branch: `routecast/android-repair-20261213` (base: `android-v1.0.179` / 59f862eb)
 Backup: `backup/android-pre-repair-20261213`
-Status values: FIXED | TESTED | PENDING | BLOCKED | NOT STARTED
+Status values: FIXED | FIXED+TESTED | TESTED | PARTIAL | PENDING | BLOCKED | NOT STARTED
 
 This file is the canonical register (supersedes the copy in the Copilot
 memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
+
+## Current status · 2026-12-14 · Android review completed through item 73
+
+All 73 items have been reviewed. The numbered entries below are current.
+- 51 FIXED+TESTED and 4 TESTED. Tests include mocked providers and model checks.
+- 9 FIXED with layout or device verification outstanding (4, 17, 18, 40–42, 46, 64, 71).
+- 9 PARTIAL (36, 44, 47–49, 52, 53, 55, 67). No untouched items.
+- No device or configured emulator was available. In particular, verify GPS speed,
+  notification taps in all app states, checklist restart, map coverage, font scaling
+  and both Android navigation modes before treating these as device-tested.
+
+Frontend Jest in band, same isolated setup as the GPS checkpoint: **655 passed,
+1 failed** vs 583 passed, 1 failed at 5223358. All 72 additional tests passed.
+Only the existing off-limits billingGuards verifySuccessRoute test failed.
+TypeScript comparison: same 17 diagnostics with local dependencies, no new errors.
+No shared backend, iPhone, dashboard or billing edits in this pass. No builds,
+deployments, paid calls or main merge. The backend suite was not rerun.
+
+### Verification and remaining work
+
+- **38–44** Automatic mode now shows the range of possible scores as soon as
+  at least one factor is known. The range uses the model extrema for unanswered
+  fields. All six are required for a single score. The actual Android parser
+  processed a [Durham NWS grid](https://api.weather.gov/points/35.9991,-78.9101)
+  and mapped ways from a direct OSM read within 200 m, giving a 32–82 range at
+  test time. The app's Overpass path still needs a successful device test.
+  Do not treat nearby roads or trees as measurements of access or canopy.
+- **73** Render tests verified the selected warning expands, the original message
+  stays visible and expired route context never displays All Clear. No live push sent.
+- **36, 47–49, 52–53, 55** Coverage, live station status, national completeness,
+  hours, parking policies and commercial services need reliable provider evidence.
+  A mapped name, nearby tower or map search result is insufficient to confirm them.
+- **59, 65, 67** See the real road records below. End-to-end Overpass results and
+  the paid geocoder's returned intersection pin remain unverified.
+
+### Checkpoint commits on the repair branch
+
+d006a7c Campsite Index · 7dd1266 notification navigation · c90f52d planning
+and checklist · 1550f04 solar, wind and dump finder · b85dcfc route entry and
+vehicle height · a4f19da connectivity · 313b58a truck directory and restrictions
 
 ### Android Campsite Index (38–44)
 
@@ -175,10 +215,10 @@ backend deployed)
 
 ### Original GPS plan (completed 2026-12-14)
 Start item 5 (GPS delays of up to 25 s), then 6, 7, 9, 10 as one GPS group:
-1. Find every place the frontend requests device location (search frontend/app for
+- Find every place the frontend requests device location (search frontend/app for
    getCurrentPositionAsync, getLastKnownPositionAsync, requestForegroundPermissionsAsync).
    No investigation of this has been done yet.
-2. Write failing tests for a shared location helper first (reuse a recent accurate fix, timeout,
+- Write failing tests for a shared location helper first (reuse a recent accurate fix, timeout,
    retry, no duplicate in-flight request), then wire it in Android-gated.
 After the GPS group: 38 and 39 (Campsite Index Automatic mode, a server failure), then 73 (push
 notification tap does not open the alert), then the remaining items in register order, keeping the
@@ -211,7 +251,7 @@ update this register and push at each checkpoint.
     (503 + friendly message) and switched to shared 4-mirror OVERPASS_URLS list.
 12. Dump Station mapping provider fallback - FIXED+TESTED (commit a547edcf, see item 11).
 13. Dump Station error messages - FIXED+TESTED
-    (a547edcf); frontend display of that message not yet verified.
+    Backend a547edcf. Frontend 503 detail verified by rendered test 1550f04.
 14. Solar Forecast shorten appliance names (12V Fridge) - FIXED+TESTED
 15. Solar Forecast city/state display - FIXED+TESTED
 16. Solar Forecast verify peak sunlight calc - FIXED+TESTED
@@ -242,7 +282,7 @@ update this register and push at each checkpoint.
 41. Campsite Index bottom nav overlap - FIXED (phone check pending)
 42. Campsite Index match dark theme - FIXED (phone check pending)
 43. Campsite Index simplify manual inputs - FIXED+TESTED
-44. Campsite Index verify auto data sources/scoring - PARTIAL (model tested, live data unverified)
+44. Campsite Index verify auto data sources/scoring - PARTIAL (model and real data tested, app provider path pending)
 45. Truck Stops remove duplicate business names - FIXED+TESTED
 46. Truck Stops bottom nav overlap - FIXED (phone check pending)
 47. Weigh Stations reliable operating status - PARTIAL (no verified live status feed)

@@ -1,4 +1,4 @@
-import { campsite, loadSite, windAt, mappedSite } from '../lib/android/site';
+import { possibleScores, campsite, loadSite, windAt, mappedSite } from '../lib/android/site';
 
 const now = Date.parse('2026-12-14T18:30:00Z');
 const field = (value: number, uom: string) => ({ uom, values: [{validTime:'2026-12-14T18:00:00+00:00/PT2H',value}] });
@@ -26,4 +26,11 @@ test('a failed source leaves other results available, including zero', async () 
   expect(await loadSite(async () => ({gust:0}), failed)).toEqual({gust:0});
   expect(await loadSite(failed, async () => ({access:50}))).toEqual({access:50});
   expect(await loadSite(failed, failed)).toEqual({});
+});
+
+test('possible scores use extrema only for missing inputs, never invalid ones',()=>{
+  expect(possibleScores(['20','','','','',''])).toEqual([16,88]);
+  expect(possibleScores(['','','','','',''])).toBeNull();
+  expect(possibleScores(['20','102','','','',''])).toBeNull();
+  expect(possibleScores(['20','50','1','90','10','90'])).toBeNull();
 });

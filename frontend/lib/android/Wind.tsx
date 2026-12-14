@@ -11,7 +11,7 @@ export default function Wind() {
   return <Page title="Wind Shelter">
     <View style={s.card}>
       <LocationSearchBox {...loc}/>
-      <Text style={s.note}>Look up sends your selected point to the US National Weather Service. You can also enter observed wind below.</Text>
+      <Text style={s.note}>This lookup sends the selected point to the US National Weather Service. You can also enter observed wind below.</Text>
     </View>
     <Conditions key={loc.lat+','+loc.lon} lat={loc.lat} lon={loc.lon}/>
   </Page>;
