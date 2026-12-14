@@ -9,6 +9,8 @@ Notifications.setNotificationHandler({
     shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
   }),
 });
 
@@ -204,7 +206,7 @@ export function addNotificationResponseReceivedListener(
 export function removeNotificationSubscription(
   subscription: Notifications.Subscription
 ): void {
-  Notifications.removeNotificationSubscription(subscription);
+  subscription.remove();
 }
 
 // Export notification types for use in components
