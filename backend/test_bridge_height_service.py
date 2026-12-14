@@ -4,7 +4,7 @@ Deterministic unit + integration tests for bridge_height_service.py.
 These tests mock the Overpass HTTP layer so they run consistently in CI/CD
 without live network access. They prove:
 
-    1. Rounding is ceiling (conservative) — 13.1 ft → 13.5 bucket, never 13.0.
+    1. Height-specific cached alerts never cross vehicle heights.
     2. Full OSM element → alert dict pipeline produces correct shapes.
     3. Negative margin → warning_level="danger" with correct message.
     4. Margin 0–0.5 ft → warning_level="danger" (CRITICAL).
@@ -70,7 +70,6 @@ from services.bridge_height_service import (
     BridgeHeightResult,
     meters_to_feet,
 )
-from math import ceil
 
 
 # ───────────────────────────────────────────────────────────────────────────────
@@ -132,42 +131,26 @@ def test_decode_polyline_returns_empty_on_garbage():
 
 
 # ───────────────────────────────────────────────────────────────────────────────
-# 1.  Cache key rounding — SAFE (ceiling, never rounds down)
+# 1.  Cache key exact vehicle height
 # ───────────────────────────────────────────────────────────────────────────────
 
-def test_cache_key_rounds_ceiling():
-    """13.1 ft must use the 13.5 bucket, not 13.0 — conservative."""
-    key_13_1 = _cache_key("polyline", 13.1)
-    key_13_5 = _cache_key("polyline", 13.5)
-    key_13_0 = _cache_key("polyline", 13.0)
-
-    # 13.1 rounds UP to 13.5
-    assert key_13_1 == key_13_5, "13.1 ft should share cache with 13.5 ft (ceiling bucket)"
-    # 13.0 is exactly on a boundary — stays at 13.0
-    assert key_13_0 != key_13_5, "13.0 ft should have its own cache bucket"
+def test_cache_key_exact_height():
+    """Different vehicle heights must never share height-specific alert results."""
+    assert _cache_key("polyline", 13.1) != _cache_key("polyline", 13.5)
+    assert _cache_key("polyline", 13.1) == _cache_key("polyline", 13.1)
 
 
 def test_cache_key_exact_half_foot():
-    """Exact 0.5-ft values land on themselves, not the next bucket."""
-    k_11_0 = _cache_key("p", 11.0)
-    k_11_5 = _cache_key("p", 11.5)
-    k_12_0 = _cache_key("p", 12.0)
-    assert k_11_0 != k_11_5
-    assert k_11_5 != k_12_0
+    assert len({_cache_key("p", height) for height in (11.0, 11.5, 12.0)}) == 3
 
 
 def test_cache_key_different_polylines():
-    """Same height, different polylines → different keys."""
     assert _cache_key("abc", 13.5) != _cache_key("xyz", 13.5)
 
 
-def test_cache_key_rounding_formula():
-    """Verify ceil behaviour programmatically across range."""
-    for raw in [10.1, 10.4, 10.5, 10.6, 10.9, 11.0, 12.3, 13.1, 13.49, 13.5]:
-        expected_bucket = ceil(raw * 2) / 2
-        key = _cache_key("poly", raw)
-        reference_key = _cache_key("poly", expected_bucket)
-        assert key == reference_key, f"{raw} ft should map to {expected_bucket} bucket"
+def test_cache_key_distinguishes_nearby_heights():
+    heights = [10.1, 10.4, 10.5, 10.6, 10.9, 11.0, 12.3, 13.1, 13.49, 13.5]
+    assert len({_cache_key("poly", h) for h in heights}) == len(heights)
 
 
 # ───────────────────────────────────────────────────────────────────────────────
@@ -411,14 +394,14 @@ async def test_cache_hit_skips_overpass():
 
 @pytest.mark.asyncio
 async def test_cache_miss_on_different_height():
-    """Different height (different bucket) must NOT share cache entry."""
+    """Different height must NOT share cache entry."""
     mock_overpass = AsyncMock(return_value=MOCK_OVERPASS_RESPONSE)
     mock_decode = [(40.756, -73.988), (40.760, -73.984)]
 
     with patch("services.bridge_height_service.query_overpass_for_clearances", new=mock_overpass), \
          patch("services.bridge_height_service.decode_polyline", return_value=mock_decode):
         await get_bridge_clearances_for_route("polyline_b", 13.5)
-        await get_bridge_clearances_for_route("polyline_b", 12.0)   # different bucket
+        await get_bridge_clearances_for_route("polyline_b", 12.0)   # different height
 
     assert mock_overpass.call_count == 2
 
@@ -682,9 +665,9 @@ if __name__ == "__main__":
         print("Running bridge height service tests...\n")
 
         # Cache rounding
-        test_cache_key_rounds_ceiling()
-        test_cache_key_rounding_formula()
-        print("✅ Cache key rounding (ceiling): PASS")
+        test_cache_key_exact_height()
+        test_cache_key_distinguishes_nearby_heights()
+        print("✅ Cache key exact height: PASS")
 
         # parse_maxheight
         test_parse_maxheight_metric()
@@ -725,3 +708,15 @@ if __name__ == "__main__":
         print("\n✅ All bridge height service tests passed.")
 
     asyncio.run(main())
+
+
+@pytest.mark.asyncio
+async def test_same_half_foot_bucket_does_not_reuse_shorter_vehicle_result():
+    with patch("services.bridge_height_service._do_bridge_lookup", new_callable=AsyncMock) as lookup:
+        lookup.side_effect = lambda route, height: [{"vehicle_height_ft": height}]
+        low, ok_low = await get_bridge_clearances_for_route_with_status("cache-height-regression", 13.1)
+        high, ok_high = await get_bridge_clearances_for_route_with_status("cache-height-regression", 13.49)
+    assert ok_low and ok_high
+    assert low[0]["vehicle_height_ft"] == 13.1
+    assert high[0]["vehicle_height_ft"] == 13.49
+    assert lookup.await_count == 2
