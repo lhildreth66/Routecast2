@@ -208,6 +208,8 @@ export const setupNotificationHandler = () => {
       // Allow notification to show in foreground
       return {
         shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
         shouldPlaySound: true,
         shouldSetBadge: true,
       };
