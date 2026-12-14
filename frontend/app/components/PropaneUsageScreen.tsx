@@ -5,6 +5,10 @@
  * All math is client-side. No API calls.
  */
 
+import { Platform } from 'react-native';
+import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { furnace, step } from '../../lib/android/propane';
 import React, { useState, useMemo } from 'react';
 import {
   View,
@@ -104,6 +108,9 @@ const BreakdownRow = ({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 const PropaneUsageScreen: React.FC = () => {
+  const android = Platform.OS === 'android';
+  const insets = useSafeAreaInsets();
+  const [heat,setHeat] = useState(true);
   // ── Inputs ──
   const [outsideTempF,    setOutsideTempF]    = useState(35);
   const [nights,          setNights]          = useState(3);
@@ -126,13 +133,13 @@ const PropaneUsageScreen: React.FC = () => {
     outsideTempF, nights, nightHours, rvLengthFt,
     people, showersPerDay, showerMinutes: parseInt(showerMinutes, 10), waterHeaterMode,
     tankSizeLb, tankFillPct,
-    furnaceBTU, mealsPerDay, fridgeMode, genHoursPerDay,
+    furnaceBTU: android ? furnace(heat,furnaceBTU) : furnaceBTU, mealsPerDay, fridgeMode, genHoursPerDay,
   };
   const result: PropaneResult = useMemo(() => calcPropane(inputs), [
     outsideTempF, nights, nightHours, rvLengthFt,
     people, showersPerDay, showerMinutes, waterHeaterMode,
     tankSizeLb, tankFillPct,
-    furnaceBTU, mealsPerDay, fridgeMode, genHoursPerDay,
+    heat, furnaceBTU, mealsPerDay, fridgeMode, genHoursPerDay,
   ]);
 
   const nightsColor =
@@ -147,8 +154,11 @@ const PropaneUsageScreen: React.FC = () => {
   ];
 
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={s.root} contentContainerStyle={android ? [s.content,{paddingTop:insets.top+12,paddingBottom:insets.bottom+32}] : s.content} showsVerticalScrollIndicator={false}>
 
+      {android && <TouchableOpacity onPress={()=>router.canGoBack()?router.back():router.replace('/boondockers')}>
+        <Text style={{color:'#67e8f9',fontSize:16,paddingVertical:10}}>← Back</Text>
+      </TouchableOpacity>}
       {/* Header */}
       <Text style={s.h1}>⛽ Propane Planner</Text>
       <Text style={s.subtitle}>How many nights will my propane last?</Text>
@@ -216,14 +226,14 @@ const PropaneUsageScreen: React.FC = () => {
         <Stepper
           label="Outside temp (°F)"
           display={`${outsideTempF}°F`}
-          onDec={() => setOutsideTempF(v => v - 5)}
-          onInc={() => setOutsideTempF(v => v + 5)}
+          onDec={() => setOutsideTempF(v => android ? step(v,-5,-100,150) : v - 5)}
+          onInc={() => setOutsideTempF(v => android ? step(v,5,-100,150) : v + 5)}
         />
         <Stepper
           label="Trip length (nights)"
           display={String(nights)}
           onDec={() => setNights(v => Math.max(1, v - 1))}
-          onInc={() => setNights(v => v + 1)}
+          onInc={() => setNights(v => android ? step(v,1,1,365) : v + 1)}
         />
         <Stepper
           label="Heating hours/night"
@@ -240,18 +250,21 @@ const PropaneUsageScreen: React.FC = () => {
           label="RV length (ft)"
           display={`${rvLengthFt} ft`}
           onDec={() => setRvLengthFt(v => Math.max(10, v - 1))}
-          onInc={() => setRvLengthFt(v => v + 1)}
+          onInc={() => setRvLengthFt(v => android ? step(v,1,10,100) : v + 1)}
         />
-        <Stepper
+        {android && <TouchableOpacity accessibilityRole="switch" accessibilityState={{checked:heat}} onPress={()=>setHeat(!heat)}>
+          <Text style={{color:'#67e8f9',paddingVertical:12}}>Furnace {heat?'on':'off'} · tap to turn {heat?'off':'on'}</Text>
+        </TouchableOpacity>}
+        {heat && <Stepper
           label="Furnace output"
           display={`${(furnaceBTU / 1000).toFixed(0)}k BTU`}
           onDec={() => setFurnaceBTU(v => Math.max(10_000, v - 5_000))}
-          onInc={() => setFurnaceBTU(v => v + 5_000)}
-        />
+          onInc={() => setFurnaceBTU(v => android ? step(v,5000,10000,100000) : v + 5_000)}
+        />}
         <View style={s.infoRow}>
           <Ionicons name="information-circle-outline" size={14} color="#6b7280" />
           <Text style={s.infoTxt}>
-            Calculated duty cycle: {Math.round(result.effectiveDuty * 100)}% (temp {outsideTempF}°F, length {rvLengthFt} ft)
+            Calculated duty cycle: {heat ? Math.round(result.effectiveDuty * 100) : 0}% (temp {outsideTempF}°F, length {rvLengthFt} ft)
           </Text>
         </View>
       </View>
@@ -263,13 +276,13 @@ const PropaneUsageScreen: React.FC = () => {
           label="People"
           display={String(people)}
           onDec={() => setPeople(v => Math.max(1, v - 1))}
-          onInc={() => setPeople(v => v + 1)}
+          onInc={() => setPeople(v => android ? step(v,1,1,100) : v + 1)}
         />
         <Stepper
           label="Showers / person / day"
           display={fmt1(showersPerDay)}
           onDec={() => setShowersPerDay(v => Math.max(0, parseFloat(fmt1(v - 0.5))))}
-          onInc={() => setShowersPerDay(v => parseFloat(fmt1(v + 0.5)))}
+          onInc={() => setShowersPerDay(v => android ? step(v,0.5,0,24) : parseFloat(fmt1(v + 0.5)))}
         />
         <ToggleGroup
           label="Shower duration"
@@ -306,7 +319,7 @@ const PropaneUsageScreen: React.FC = () => {
           label="Tank size (lb)"
           display={`${tankSizeLb} lb  (${fmt2(tankSizeLb / PROPANE_LB_PER_GAL)} gal)`}
           onDec={() => setTankSizeLb(v => Math.max(5, v - 5))}
-          onInc={() => setTankSizeLb(v => v + 5)}
+          onInc={() => setTankSizeLb(v => android ? step(v,5,5,1000) : v + 5)}
         />
         <Stepper
           label="Current fill level"

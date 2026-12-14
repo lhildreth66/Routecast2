@@ -29,6 +29,16 @@ Prioritize and expand the matching live alert. Never show All Clear for a missin
 notification context. Seven mocked Jest tests passed. Verify actual foreground,
 background and terminated taps on a signed-in phone. No delivery changes.
 
+### Android checklist, propane and water planning (1–4, 8, 17–24)
+
+Checklist edits persist per signed-in user on the device. Reset clears checkmarks
+and retains custom entries and deletions. Propane uses bounded controls with
+a separate furnace switch. Water preserves the existing access check and now
+computes the fresh draw from drinking, cooking, sinks, flushing and showers.
+Adjustable assumptions start at four minutes of running water and 1.5 gal/min.
+Current fills, separate weekly shower counts and tank limits affect the result.
+17 Jest cases passed. Verify restart, insets, Back and actual tank inputs on Android.
+
 ## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
@@ -131,14 +141,14 @@ update this register and push at each checkpoint.
   Re-confirmed 2026-12-13 after session recovery: 757 passed / same 12 failures.
 
 ## Register
-1. Camp Prep Checklist progress resets to zero - NOT STARTED
-2. Camp Prep persist custom items/checked/deletions - NOT STARTED
-3. Camp Prep Reset Checklist button - NOT STARTED
-4. Camp Prep clipped heading - NOT STARTED
+1. Camp Prep Checklist progress resets to zero - FIXED+TESTED
+2. Camp Prep persist custom items/checked/deletions - FIXED+TESTED
+3. Camp Prep Reset Checklist button - FIXED+TESTED
+4. Camp Prep clipped heading - FIXED (phone check pending)
 5. GPS intermittent delays up to 25s - FIXED+TESTED (1e7fc958, phone checks above).
 6. GPS reuse recent accurate coords across features - FIXED+TESTED (1e7fc958, phone checks above).
 7. GPS timeouts/retry/dedupe - FIXED+TESTED (1e7fc958, phone checks above).
-8. Propane calculator input validation - NOT STARTED
+8. Propane calculator input validation - FIXED+TESTED (stepper limits)
 9. GPS truncated coordinates - FIXED+TESTED (1e7fc958, phone checks above).
 10. GPS display city/state - FIXED+TESTED (1e7fc958, phone checks above).
 11. Dump Station HTTP 500 at every radius - FIXED+TESTED (commit a547edcf).
@@ -151,14 +161,14 @@ update this register and push at each checkpoint.
 14. Solar Forecast shorten appliance names (12V Fridge) - NOT STARTED
 15. Solar Forecast city/state display - NOT STARTED
 16. Solar Forecast verify peak sunlight calc - NOT STARTED
-17. Propane Planner status bar overlap - NOT STARTED
-18. Propane Planner missing Back button - NOT STARTED
-19. Propane Planner furnace-off option - NOT STARTED
-20. Water Planning fresh water calc (gray/black inclusion) - NOT STARTED
-21. Water Planning realistic shower gallons - NOT STARTED
-22. Water Planning current tank fill levels - NOT STARTED
-23. Water Planning shower duration/showers per person - NOT STARTED
-24. Water Planning per-tank capacity/remaining days - NOT STARTED
+17. Propane Planner status bar overlap - FIXED (phone check pending)
+18. Propane Planner missing Back button - FIXED (phone check pending)
+19. Propane Planner furnace-off option - FIXED+TESTED
+20. Water Planning fresh water calc (gray/black inclusion) - FIXED+TESTED
+21. Water Planning realistic shower gallons - FIXED+TESTED
+22. Water Planning current tank fill levels - FIXED+TESTED
+23. Water Planning shower duration/showers per person - FIXED+TESTED
+24. Water Planning per-tank capacity/remaining days - FIXED+TESTED
 25. Wind Shelter compass direction bug (270=west) - NOT STARTED
 26. Wind Shelter use GPS location - NOT STARTED
 27. Wind Shelter auto local wind conditions - NOT STARTED

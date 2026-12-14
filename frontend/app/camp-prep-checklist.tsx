@@ -1,10 +1,24 @@
-import React, { useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth } from '../contexts/AuthContext';
+import { progress as percent, resetChecks, restore } from '../lib/android/checklist';
+import { Alert, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function CampPrepChecklistScreen() {
+  return Platform.OS === 'android' ? <AndroidChecklist /> : <Checklist />;
+}
+
+function AndroidChecklist() {
+  const { user } = useAuth();
+  if (!user?.user_id) return null;
+  return <Checklist key={user.user_id} storageKey={'camp-prep:v1:'+user.user_id}/>;
+}
+
+function Checklist({storageKey}:{storageKey?:string}) {
   const router = useRouter();
 
   const [checklist, setChecklist] = useState([
@@ -20,24 +34,49 @@ export default function CampPrepChecklistScreen() {
     { id: 10, text: 'Emergency contact list ready', checked: false },
   ]);
 
+  const [ready, setReady] = useState(!storageKey);
+  const [storageError,setStorageError] = useState('');
+  const [changed,markChanged] = useState(false);
+  useEffect(() => {
+    if (!storageKey) return;
+    let active = true;
+    AsyncStorage.getItem(storageKey).then(raw=>{
+      if (!active || raw === null) return;
+      const saved = restore(raw);
+      if (saved) setChecklist(saved);
+      else setStorageError('Saved list unreadable. Changes will stay in memory only.');
+    }).catch(()=>{ if (active) setStorageError('Could not load saved list. Changes will stay in memory only.'); })
+      .finally(()=>{ if (active) setReady(true); });
+    return ()=>{ active=false; };
+  },[storageKey]);
+
+  useEffect(()=>{
+    if (!storageKey || !changed || storageError) return;
+    AsyncStorage.setItem(storageKey,JSON.stringify(checklist)).catch(()=>setStorageError('Save failed. Changes will stay in memory only.'));
+  },[checklist,storageKey,changed,storageError]);
+
   const [newItemText, setNewItemText] = useState('');
 
   const toggleItem = (id: number) => {
+    if (storageKey) markChanged(true);
     setChecklist(prev => prev.map(item => item.id === id ? { ...item, checked: !item.checked } : item));
   };
 
   const addItem = () => {
     if (!newItemText.trim()) return;
     const maxId = Math.max(...checklist.map(i => i.id), 0);
+    if (storageKey) markChanged(true);
     setChecklist(prev => [...prev, { id: maxId + 1, text: newItemText, checked: false }]);
     setNewItemText('');
   };
 
   const deleteItem = (id: number) => {
+    if (storageKey) markChanged(true);
     setChecklist(prev => prev.filter(item => item.id !== id));
   };
 
-  const progress = checklist.length > 0 ? (checklist.filter(i => i.checked).length / checklist.length * 100) : 0;
+  if (!ready) return <SafeAreaView style={styles.container}><Text style={styles.subtitle}>Loading checklist…</Text></SafeAreaView>;
+  const progress = storageKey ? percent(checklist) : checklist.length > 0 ? (checklist.filter(i => i.checked).length / checklist.length * 100) : 0;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -48,7 +87,7 @@ export default function CampPrepChecklistScreen() {
 
       <ScrollView style={styles.content}>
         <View style={styles.card}>
-          <Text style={styles.title}>Camp Prep Checklist</Text>
+          <Text style={storageKey ? [styles.title,{paddingVertical:6,flexShrink:1}] : styles.title}>Camp Prep Checklist</Text>
           <Text style={styles.subtitle}>Stay organized for your next adventure</Text>
 
           <View style={styles.progressBar}>
@@ -56,6 +95,13 @@ export default function CampPrepChecklistScreen() {
           </View>
           <Text style={styles.progressText}>{Math.round(progress)}% Complete</Text>
 
+          {!!storageError && <Text style={styles.subtitle}>{storageError}</Text>}
+          {!!storageKey && <TouchableOpacity onPress={()=>Alert.alert('Reset checklist?', 'Clear all checkmarks and keep your edited list.',[
+            {text:'Cancel',style:'cancel'},
+            {text:'Reset',onPress:()=>{markChanged(true);setChecklist(resetChecks);}},
+          ])}>
+            <Text style={{color:'#67e8f9',paddingVertical:10,fontWeight:'600'}}>Reset Checklist</Text>
+          </TouchableOpacity>}
           <View style={styles.addRow}>
             <TextInput
               value={newItemText}

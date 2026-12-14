@@ -1,3 +1,5 @@
+import WaterPlan from '../lib/android/WaterPlan';
+import { Platform } from 'react-native';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView } from 'react-native';
 import axios from 'axios';
@@ -8,7 +10,9 @@ import { API_BASE, buildUrl } from '../lib/apiConfig';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError } from './utils/premiumScreenErrors';
 
-export default function WaterBudgetScreen() {
+export default Platform.OS === 'android' ? WaterPlan : WaterBudgetScreen;
+
+function WaterBudgetScreen() {
   const router = useRouter();
   const { accessToken } = useAuth();
   const [freshGallons, setFreshGallons] = useState('40');
