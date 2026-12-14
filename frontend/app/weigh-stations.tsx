@@ -1,3 +1,6 @@
+import Facility from '../lib/android/Facility';
+import { Platform } from 'react-native';
+import { within, stationName } from '../lib/android/truck';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
 import axios from 'axios';
@@ -11,6 +14,7 @@ import LocationSearchBox from '../lib/components/LocationSearchBox';
 
 interface WeighStation {
   name: string;
+  highway?: string;
   distance_miles: number;
   latitude: number;
   longitude: number;
@@ -20,6 +24,7 @@ interface WeighStation {
   phone?: string;
 }
 
+const android = Platform.OS === 'android';
 export default function WeighStationsScreen() {
   const router = useRouter();
 
@@ -52,6 +57,11 @@ export default function WeighStationsScreen() {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
+    if (android && (!/^\d+$/.test(searchRadius) || +searchRadius<1 || !Number.isSafeInteger(+searchRadius))) {
+      setError('Enter a positive whole number of miles.');
+      return;
+    }
+    if (android) setExpandedStations(new Set());
     setLoading(true);
     setStations([]);
     setError('');
@@ -63,9 +73,11 @@ export default function WeighStationsScreen() {
       }, {
         timeout: 65000,
       });
-      setStations(resp.data.stations || []);
-      if (resp.data.stations && resp.data.stations.length === 0) {
-        setError('No weigh stations found in this area. Try increasing the search radius.');
+      const list:WeighStation[] = resp.data.stations || [];
+      const results = android ? within(list,+searchRadius) : list;
+      setStations(results);
+      if (results.length === 0) {
+        setError(android ? 'No matching stations returned. Coverage is incomplete.' : 'No weigh stations found in this area. Try increasing the search radius.');
       }
     } catch (err: any) {
       console.error('Weigh stations search error:', err);
@@ -109,7 +121,7 @@ export default function WeighStationsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={android ? ['top','bottom'] : ['top']}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#8b5cf6" />}
@@ -146,7 +158,7 @@ export default function WeighStationsScreen() {
               onChangeText={setSearchRadius}
               keyboardType="numeric"
               style={styles.input}
-              placeholder="e.g., 100"
+              placeholder={android ? 'e.g., 25' : 'e.g., 100'}
               placeholderTextColor="#9ca3af"
             />
           </View>
@@ -167,7 +179,7 @@ export default function WeighStationsScreen() {
           </TouchableOpacity>
 
           <InfoBanner
-            message={'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android ? 'Partial directory with up to 10 results. The search provider prioritizes locations within 31 miles, even for larger radii. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
@@ -185,23 +197,23 @@ export default function WeighStationsScreen() {
             
             {stations.map((station, index) => {
               const isExpanded = expandedStations.has(index);
-              const statusColor = getStatusColor(station.status);
+              const statusColor = getStatusColor(android ? 'unknown' : station.status);
               
               return (
                 <TouchableOpacity
-                  key={index}
+                  key={android ? station.name+station.latitude+','+station.longitude : index}
                   style={[styles.stationCard, { borderLeftColor: statusColor }]}
                   onPress={() => toggleStationExpand(index)}
                   activeOpacity={0.8}
                 >
                   <View style={styles.stationHeader}>
                     <View style={styles.stationHeaderLeft}>
-                      <Text style={styles.stationName}>{station.name}</Text>
+                      <Text style={styles.stationName}>{android ? stationName(station) : station.name}</Text>
                       <View style={styles.badgeRow}>
                         <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
-                          <Text style={styles.statusBadgeText}>{station.status.toUpperCase()}</Text>
+                          <Text style={styles.statusBadgeText}>{android ? 'LIVE STATUS UNKNOWN' : station.status.toUpperCase()}</Text>
                         </View>
-                        {station.bypass_available && (
+                        {!android && station.bypass_available && (
                           <View style={styles.bypassBadge}>
                             <Text style={styles.bypassBadgeText}>BYPASS OK</Text>
                           </View>
@@ -216,7 +228,7 @@ export default function WeighStationsScreen() {
                       <Ionicons name="navigate" size={16} color="#06b6d4" />
                       <Text style={styles.quickInfoText}>{station.distance_miles.toFixed(1)} mi</Text>
                     </View>
-                    {station.direction && (
+                    {!android && station.direction && (
                       <View style={styles.quickInfoItem}>
                         <Ionicons name="compass" size={16} color="#a1a1aa" />
                         <Text style={styles.quickInfoText}>{station.direction}</Text>
@@ -226,10 +238,11 @@ export default function WeighStationsScreen() {
 
                   {isExpanded && (
                     <View style={styles.stationDetails}>
+                      {android && <Facility place={station} kind="weigh"/>}
                       <View style={styles.infoBox}>
                         <Ionicons name="information-circle" size={20} color="#3b82f6" />
                         <Text style={styles.infoText}>
-                          {station.status === 'unknown' 
+                          {android || station.status === 'unknown'
                             ? 'Real-time status not available. Call ahead to confirm hours.'
                             : station.bypass_available
                             ? 'PrePass or similar bypass service available. Check eligibility.'

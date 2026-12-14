@@ -1,3 +1,6 @@
+import Facility from '../lib/android/Facility';
+import { Platform } from 'react-native';
+import { within, parkingDetails } from '../lib/android/truck';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
 import axios from 'axios';
@@ -22,8 +25,12 @@ interface ParkingSpot {
   restrictions: string[];
   hours?: string;
   fee?: string;
+  address?: string;
+  reservation?: string;
+  reservation_required?: boolean;
 }
 
+const android = Platform.OS === 'android';
 export default function TruckParkingScreen() {
   const router = useRouter();
   const { accessToken } = useAuth();
@@ -58,6 +65,11 @@ export default function TruckParkingScreen() {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
+    if (android && (!/^\d+$/.test(searchRadius) || +searchRadius<1 || +searchRadius>50)) {
+      setError('Enter a search radius from 1 to 50 miles.');
+      return;
+    }
+    if (android) setExpandedSpots(new Set());
     setLoading(true);
     setSpots([]);
     setError('');
@@ -70,7 +82,8 @@ export default function TruckParkingScreen() {
         radius_miles: parseInt(searchRadius, 10),
         subscription_id: accessToken,
       });
-      const results = extractResultArray(resp.data, 'spots') as ParkingSpot[];
+      const list = extractResultArray(resp.data, 'spots') as ParkingSpot[];
+      const results = android ? within(list,+searchRadius) : list;
       setSpots(results);
       if (results.length === 0) {
         setError('No truck parking found in this area. Try increasing the search radius.');
@@ -128,7 +141,7 @@ export default function TruckParkingScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={android ? ['top','bottom'] : ['top']}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#22c55e" />}
@@ -138,7 +151,7 @@ export default function TruckParkingScreen() {
             <Ionicons name="arrow-back" size={24} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.title}>🅿️ Truck Parking</Text>
-          <Text style={styles.subtitle}>Rest areas and safe parking zones</Text>
+          <Text style={styles.subtitle}>{android ? 'Potential parking locations' : 'Rest areas and safe parking zones'}</Text>
         </View>
 
         <View style={styles.formContainer}>
@@ -159,7 +172,7 @@ export default function TruckParkingScreen() {
           />
 
           <View style={styles.inputRow}>
-            <Text style={styles.label}>Search Radius (miles)</Text>
+            <Text style={styles.label}>{android ? 'Search radius (1–50 mi)' : 'Search Radius (miles)'}</Text>
             <TextInput
               value={searchRadius}
               onChangeText={setSearchRadius}
@@ -186,7 +199,7 @@ export default function TruckParkingScreen() {
           </TouchableOpacity>
 
           <InfoBanner
-            message={'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android ? 'Confirm truck access, fees, reservations and overnight rules with the operator. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
@@ -237,6 +250,7 @@ export default function TruckParkingScreen() {
                     <Ionicons name={isExpanded ? "chevron-up" : "chevron-down"} size={24} color="#9ca3af" />
                   </View>
 
+                  {android && <Text style={styles.detailValue}>{parkingDetails(spot).join('\n')}</Text>}
                   <View style={styles.spotQuickInfo}>
                     <View style={styles.quickInfoItem}>
                       <Ionicons name="navigate" size={16} color="#06b6d4" />
@@ -248,7 +262,7 @@ export default function TruckParkingScreen() {
                         <Text style={styles.quickInfoText}>{spot.capacity} spaces</Text>
                       </View>
                     )}
-                    {spot.fee && (
+                    {!android && spot.fee && (
                       <View style={styles.quickInfoItem}>
                         <Ionicons name="cash" size={16} color={spot.fee === 'Free' ? '#22c55e' : '#f59e0b'} />
                         <Text style={styles.quickInfoText}>{spot.fee}</Text>
@@ -258,6 +272,7 @@ export default function TruckParkingScreen() {
 
                   {isExpanded && (
                     <View style={styles.spotDetails}>
+                      {android && <Facility place={spot} kind="parking"/>}
                       {spot.amenities.length > 0 && (
                         <View style={styles.detailSection}>
                           <Text style={styles.detailLabel}>Amenities</Text>

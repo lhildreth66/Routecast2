@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import { within, cleanStops } from '../lib/android/truck';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
 import axios from 'axios';
@@ -25,6 +27,7 @@ interface TruckStop {
   hours?: string;
 }
 
+const android = Platform.OS === 'android';
 export default function TruckStopsScreen() {
   const router = useRouter();
 
@@ -57,6 +60,11 @@ export default function TruckStopsScreen() {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
+    if (android && (!/^\d+$/.test(searchRadius) || +searchRadius<1 || !Number.isSafeInteger(+searchRadius))) {
+      setError('Enter a positive whole number of miles.');
+      return;
+    }
+    if (android) setExpandedStops(new Set());
     setLoading(true);
     setStops([]);
     setError('');
@@ -68,8 +76,10 @@ export default function TruckStopsScreen() {
       }, {
         timeout: 65000, // 65 second timeout
       });
-      setStops(resp.data.stops || []);
-      if (resp.data.stops && resp.data.stops.length === 0) {
+      const list:TruckStop[] = resp.data.stops || [];
+      const results = android ? cleanStops(within(list,+searchRadius)) : list;
+      setStops(results);
+      if (results.length === 0) {
         setError('No truck stops found in this area. Try increasing the search radius.');
       }
     } catch (err: any) {
@@ -110,7 +120,7 @@ export default function TruckStopsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={android ? ['top','bottom'] : ['top']}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#3b82f6" />}
@@ -168,7 +178,7 @@ export default function TruckStopsScreen() {
           </TouchableOpacity>
 
           <InfoBanner
-            message={'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android ? 'Search coverage centers on the first 31 miles. Confirm parking and amenities with the stop. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
@@ -211,7 +221,7 @@ export default function TruckStopsScreen() {
                       <Ionicons name="navigate" size={16} color="#06b6d4" />
                       <Text style={styles.quickInfoText}>{stop.distance_miles.toFixed(1)} mi</Text>
                     </View>
-                    {stop.fuel_types.length > 0 && (
+                    {!android && stop.fuel_types.length > 0 && (
                       <View style={styles.quickInfoItem}>
                         <Ionicons name="water" size={16} color="#22c55e" />
                         <Text style={styles.quickInfoText}>{stop.fuel_types.join(', ')}</Text>
@@ -221,7 +231,7 @@ export default function TruckStopsScreen() {
 
                   {isExpanded && (
                     <View style={styles.stopDetails}>
-                      {stop.amenities.length > 0 && (
+                      {!android && stop.amenities.length > 0 && (
                         <View style={styles.detailSection}>
                           <Text style={styles.detailLabel}>Amenities</Text>
                           <View style={styles.tagContainer}>
@@ -234,7 +244,7 @@ export default function TruckStopsScreen() {
                         </View>
                       )}
 
-                      {stop.services.length > 0 && (
+                      {!android && stop.services.length > 0 && (
                         <View style={styles.detailSection}>
                           <Text style={styles.detailLabel}>Services</Text>
                           <View style={styles.tagContainer}>

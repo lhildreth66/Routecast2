@@ -72,6 +72,27 @@ Four new fixture tests passed. Verify real operator tags and map links on Androi
   is not measured bars. No local coverage dataset or validated signal model was
   found. Link to FCC and carrier maps instead of reporting simulated probabilities.
 
+### Android truck directory, restrictions and mapping checks (45–56, 59, 65, 67)
+
+Truck cards suppress repeated names and unsupported amenities. The provider sends
+generic repair/wash labels, so Android filters wash names and flags unverified
+capacity. Service filters depend on the returned candidates. Parking shows the
+returned address. Optional exact-name OpenStreetMap lookups use facility coordinates
+within 100 m for fees, reservations, listed hours and access when available.
+The server limits weigh stations to ten, biases search to 50 km and has no live
+status. Android discloses limitations and no longer offers bypass assurances.
+12 truck tests pass, including malformed results and separate limits on one road.
+
+Direct public OSM map reads succeeded where Overpass timed out or returned a
+database error. Ran the unmodified server tag loop in isolation using actual
+OSM ways and derived centers. [Fort McHenry](https://www.openstreetmap.org/way/23014443)
+exercised weight, height, width and hazmat. [Rotherhithe](https://www.openstreetmap.org/way/2815677)
+exercised truck ban, height and width. [Gregson](https://www.openstreetmap.org/way/165260269)
+returned 12 ft 4 in. These are parser checks, not current legal limits or trip clearance.
+For item 67 the crossing of Gregson and W Main is [node 170521526](https://www.openstreetmap.org/node/170521526)
+at 36.0000264, -78.9092505, distinct from the bridge. Compare the Android pin
+to this reference. Paid geocoder and live commercial searches were not called.
+
 ## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
@@ -222,18 +243,18 @@ update this register and push at each checkpoint.
 42. Campsite Index match dark theme - FIXED (phone check pending)
 43. Campsite Index simplify manual inputs - FIXED+TESTED
 44. Campsite Index verify auto data sources/scoring - PARTIAL (model tested, live data unverified)
-45. Truck Stops remove duplicate business names - NOT STARTED
-46. Truck Stops bottom nav overlap - NOT STARTED
-47. Weigh Stations reliable operating status - NOT STARTED
-48. Weigh Stations improve names/highway ID - NOT STARTED
-49. Weigh Stations verify location completeness - NOT STARTED
-50. Weigh Stations commercial nav disclaimer - NOT STARTED
-51. Truck Parking street addresses - NOT STARTED
-52. Truck Parking free vs paid - NOT STARTED
-53. Truck Parking reservation requirements - NOT STARTED
-54. Truck Services filter passenger car washes - NOT STARTED
-55. Truck Services verify commercial capability - NOT STARTED
-56. Truck Services add repair/tire/wash/CAT scale filters - NOT STARTED
+45. Truck Stops remove duplicate business names - FIXED+TESTED
+46. Truck Stops bottom nav overlap - FIXED (phone check pending)
+47. Weigh Stations reliable operating status - PARTIAL (no verified live status feed)
+48. Weigh Stations improve names/highway ID - PARTIAL (only mapped highway or street)
+49. Weigh Stations verify location completeness - PARTIAL (provider caps verified, national completeness unknown)
+50. Weigh Stations commercial nav disclaimer - FIXED+TESTED
+51. Truck Parking street addresses - FIXED+TESTED
+52. Truck Parking free vs paid - PARTIAL (optional matching map data, confirmation required)
+53. Truck Parking reservation requirements - PARTIAL (optional matching map data, confirmation required)
+54. Truck Services filter passenger car washes - FIXED+TESTED
+55. Truck Services verify commercial capability - PARTIAL (optional matching map data, confirmation required)
+56. Truck Services add repair/tire/wash/CAT scale filters - FIXED+TESTED
 57. [CRITICAL] Truck Restrictions HTTP 500 at 25/100mi - FIXED+TESTED (commit 90ce3401).
     Root cause: TRUCK_RESTRICTIONS constant referenced but never defined -> guaranteed
     NameError -> unhandled 500 on every single call regardless of radius. Added the
@@ -242,10 +263,7 @@ update this register and push at each checkpoint.
 58. [CRITICAL] Truck Restrictions provider fallback - FIXED+TESTED (commit 31b2b667).
     Single hardcoded Overpass URL -> now tries all 4 mirrors in existing OVERPASS_URLS
     list (same pattern as Last Chance endpoint). Test proves fallback actually used.
-59. [CRITICAL] Truck Restrictions verify h/w/w/hazmat - PENDING VERIFICATION. Parsing
-    logic (maxweight/maxheight/maxwidth/hgv=no/hazmat=no tags) looks structurally sound
-    by code read; NOT yet verified against a real live Overpass query with known
-    restricted roads (BLOCKED from this sandbox: Overpass IP ban, see notes).
+59. [CRITICAL] Truck Restrictions verify h/w/w/hazmat - TESTED with live-source tags through the existing parser (see Dec 14 notes). End-to-end lookup pending.
 60. [CRITICAL] Truck Restrictions never show unavailable as unrestricted - FIXED+TESTED
     (commit 31b2b667). Frontend ignored backend's `message` field and always showed
     "No truck restrictions found" for an empty list, even on failure. Extracted

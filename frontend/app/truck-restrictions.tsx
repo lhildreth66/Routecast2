@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import { restrictionResponse } from '../lib/android/truck';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, RefreshControl } from 'react-native';
 import axios from 'axios';
@@ -70,8 +72,9 @@ export default function TruckRestrictionsScreen() {
       }, {
         timeout: 50000,
       });
-      setRestrictions(resp.data.restrictions || []);
-      const resultMessage = getTruckRestrictionsResultMessage(resp.data.restrictions, resp.data.message);
+      const payload = Platform.OS === 'android' ? restrictionResponse(resp.data) : resp.data;
+      setRestrictions(payload.restrictions || []);
+      const resultMessage = getTruckRestrictionsResultMessage(payload.restrictions, payload.message);
       if (resultMessage) {
         setError(resultMessage);
       }
@@ -143,7 +146,7 @@ export default function TruckRestrictionsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={Platform.OS === 'android' ? ['top','bottom'] : ['top']}>
       <ScrollView 
         contentContainerStyle={styles.scrollContent}
         refreshControl={
@@ -208,7 +211,7 @@ export default function TruckRestrictionsScreen() {
             </TouchableOpacity>
 
             <InfoBanner
-                message={'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+                message={Platform.OS === 'android' ? 'OpenStreetMap data may be incomplete. Only the nearest 30 returned restrictions are listed. Check posted limits. An empty result does not confirm clearance.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
                 style={{ marginTop: 12, marginBottom: 8 }}
               />
           </View>

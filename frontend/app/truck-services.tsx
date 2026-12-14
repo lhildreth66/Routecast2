@@ -1,3 +1,6 @@
+import Facility from '../lib/android/Facility';
+import { Platform } from 'react-native';
+import { within, serviceList, filters, Filter } from '../lib/android/truck';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
 import axios from 'axios';
@@ -12,6 +15,7 @@ import LocationSearchBox from '../lib/components/LocationSearchBox';
 interface TruckService {
   name: string;
   service_type: string;
+  address?: string;
   distance_miles: number;
   latitude: number;
   longitude: number;
@@ -22,6 +26,7 @@ interface TruckService {
   hours?: string;
 }
 
+const android = Platform.OS === 'android';
 export default function TruckServicesScreen() {
   const router = useRouter();
 
@@ -37,7 +42,9 @@ export default function TruckServicesScreen() {
   const [searchRadius, setSearchRadius] = useState('50');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [services, setServices] = useState<TruckService[]>([]);
+  const [rawServices, setServices] = useState<TruckService[]>([]);
+  const [filter,setFilter] = useState<Filter>('all');
+  const services = android ? serviceList(rawServices,filter) : rawServices;
   const [error, setError] = useState<string>('');
   const [expandedServices, setExpandedServices] = useState(new Set<number>());
 
@@ -54,6 +61,11 @@ export default function TruckServicesScreen() {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
+    if (android && (!/^\d+$/.test(searchRadius) || +searchRadius<1 || +searchRadius>50)) {
+      setError('Enter a search radius from 1 to 50 miles.');
+      return;
+    }
+    if (android) setExpandedServices(new Set());
     setLoading(true);
     setServices([]);
     setError('');
@@ -63,8 +75,10 @@ export default function TruckServicesScreen() {
         longitude: parsedLon,
         radius_miles: parseInt(searchRadius, 10),
       });
-      setServices(resp.data.services || []);
-      if (resp.data.services && resp.data.services.length === 0) {
+      const list:TruckService[]=resp.data.services || [];
+      const results=android ? within(list,+searchRadius) : list;
+      setServices(results);
+      if (results.length === 0) {
         setError('No truck services found in this area. Try increasing the search radius.');
       }
     } catch (err: any) {
@@ -109,6 +123,7 @@ export default function TruckServicesScreen() {
       case 'repair': return 'construct';
       case 'tire': return 'disc';
       case 'wash': return 'water';
+      case 'cat':
       case 'scale': return 'scale';
       default: return 'build';
     }
@@ -119,13 +134,14 @@ export default function TruckServicesScreen() {
       case 'repair': return '#ef4444';
       case 'tire': return '#8b5cf6';
       case 'wash': return '#06b6d4';
+      case 'cat':
       case 'scale': return '#22c55e';
       default: return '#6b7280';
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={android ? ['top','bottom'] : ['top']}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#f59e0b" />}
@@ -156,7 +172,7 @@ export default function TruckServicesScreen() {
           />
 
           <View style={styles.inputRow}>
-            <Text style={styles.label}>Search Radius (miles)</Text>
+            <Text style={styles.label}>{android ? 'Search radius (1–50 mi)' : 'Search Radius (miles)'}</Text>
             <TextInput
               value={searchRadius}
               onChangeText={setSearchRadius}
@@ -182,8 +198,18 @@ export default function TruckServicesScreen() {
             )}
           </TouchableOpacity>
 
+          {android && <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:12}}>
+            {(Object.keys(filters) as Filter[]).map(k=><TouchableOpacity key={k}
+              accessibilityState={{selected:k===filter}}
+              onPress={()=>{setFilter(k);setExpandedServices(new Set());}}
+              style={{padding:10,borderRadius:8,backgroundColor:k===filter?'#155e75':'#374151'}}>
+              <Text style={{color:'white'}}>{filters[k]}</Text>
+            </TouchableOpacity>)}
+          </View>}
+          {android && rawServices.length>0 && !services.length &&
+            <Text style={styles.detailValue}>No matching candidates. Unconfirmed passenger washes are excluded.</Text>}
           <InfoBanner
-            message={'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android ? 'Service labels are leads only. Confirm commercial capacity and vehicle size before traveling. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
@@ -205,7 +231,7 @@ export default function TruckServicesScreen() {
               
               return (
                 <TouchableOpacity
-                  key={index}
+                  key={android ? service.name+service.latitude+','+service.longitude : index}
                   style={[styles.serviceCard, { borderLeftColor: serviceColor }]}
                   onPress={() => toggleServiceExpand(index)}
                   activeOpacity={0.8}
@@ -217,12 +243,13 @@ export default function TruckServicesScreen() {
                         <Text style={styles.serviceName}>{service.name}</Text>
                       </View>
                       <View style={[styles.typeBadge, { backgroundColor: serviceColor }]}>
-                        <Text style={styles.typeBadgeText}>{service.service_type.toUpperCase()}</Text>
+                        <Text style={styles.typeBadgeText}>{android && service.service_type==='cat' ? 'CAT SCALE' : service.service_type.toUpperCase()}</Text>
                       </View>
                     </View>
                     <Ionicons name={isExpanded ? "chevron-up" : "chevron-down"} size={24} color="#9ca3af" />
                   </View>
 
+                  {android && <Text style={styles.detailValue}>{service.address || 'Address unavailable'} · Commercial capability unverified</Text>}
                   <View style={styles.serviceQuickInfo}>
                     <View style={styles.quickInfoItem}>
                       <Ionicons name="navigate" size={16} color="#06b6d4" />
@@ -232,7 +259,8 @@ export default function TruckServicesScreen() {
 
                   {isExpanded && (
                     <View style={styles.serviceDetails}>
-                      {service.services_offered.length > 0 && (
+                      {android && <Facility place={service} kind="service"/>}
+                      {!android && service.services_offered.length > 0 && (
                         <View style={styles.detailSection}>
                           <Text style={styles.detailLabel}>Services Offered</Text>
                           <View style={styles.tagContainer}>
