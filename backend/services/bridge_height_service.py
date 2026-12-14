@@ -10,12 +10,12 @@ import hashlib
 import time as _time
 from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
-from math import radians, sin, cos, sqrt, atan2, ceil
+from math import radians, sin, cos, sqrt, atan2, isfinite
 import os
 from services.overpass_validation import validate_overpass_payload
 
 # ── simple TTL result cache ────────────────────────────────────────────────────
-# Keyed by MD5(polyline + height-bucket).  Avoids repeat Overpass calls for the
+# Keyed by SHA256(polyline + exact vehicle height).  Avoids repeat Overpass calls for the
 # same route within a 15-minute window.
 _BRIDGE_CACHE: Dict[str, tuple] = {}   # key → (timestamp, result)
 _BRIDGE_CACHE_TTL = 900                # 15 minutes
@@ -23,11 +23,10 @@ _BRIDGE_CACHE_MAX = 100                # evict oldest when over limit
 
 
 def _cache_key(route_polyline: str, vehicle_height_ft: float) -> str:
-    # Ceiling to next 0.5 ft bucket — conservative for safety.
-    # 13.1 ft → 13.5 ft bucket; never rounds DOWN to produce fewer warnings.
-    rounded = ceil(vehicle_height_ft * 2) / 2
-    raw = f"{route_polyline}|{rounded}".encode()
-    return hashlib.md5(raw).hexdigest()
+    # Cached results include height-specific margins and severity. Sharing a bucket
+    # lets the shorter vehicle's result incorrectly clear a taller vehicle.
+    raw = f"{route_polyline}|{float(vehicle_height_ft).hex()}".encode()
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _cache_get(key: str) -> Optional[List[Dict]]:
@@ -505,6 +504,8 @@ async def get_bridge_clearances_for_route_with_status(
     truck/RV bridge-clearance safety check must stay explicitly uncertain in that case, not
     silently report "checked, all clear".
     """
+    if not isfinite(vehicle_height_ft) or vehicle_height_ft <= 0:
+        return [], False
     key = _cache_key(route_polyline, vehicle_height_ft)
     cached = _cache_get(key)
     if cached is not None:
@@ -533,7 +534,7 @@ async def get_bridge_clearances_for_route(
     Public entry point.  Returns bridge clearance alerts along a route.
 
     Production guarantees:
-      - Results are cached per (route_polyline, height-bucket) for 15 minutes.
+      - Results are cached per (route_polyline, exact height) for 15 minutes.
       - Hard timeout of 8 s total; returns [] on any failure.
       - Never raises — safe to call inside a route response handler.
 
