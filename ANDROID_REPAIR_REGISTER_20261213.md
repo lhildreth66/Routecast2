@@ -7,7 +7,28 @@ Status values: FIXED | FIXED+TESTED | TESTED | PARTIAL | PENDING | BLOCKED | NOT
 This file is the canonical register (supersedes the copy in the Copilot
 memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
 
-## Current status · 2026-12-14 · Android review completed through item 73
+## Release audit · 2026-12-14 · HOLD
+
+- [Android release audit and free source findings](docs/ANDROID_RELEASE_AUDIT_20261214.md)
+- [One-build physical checklist covering 1–73](docs/ANDROID_PHYSICAL_CHECKLIST_20261214.md)
+- [Separate backend regression and rollback plan](docs/BACKEND_DEPLOYMENT_PLAN_20261214.md)
+
+Rechecked all nine partial items. The status totals below are unchanged. Android
+now includes a dated offline California inventory (53 points, 52 route numbers)
+and official weigh, parking and service directories. The snapshot cannot establish
+national coverage, operating status or bypass. Carrier reception, campsite field
+conditions, parking terms, commercial capability and intersection results remain
+subject to the evidence limits in the audit.
+
+Restored non-Android legacy behavior in bridge and truck panels. Android treats
+unconfirmed results conservatively. Added platform, source and inventory tests.
+Jest passed 668/669 (existing billing guard failure). TypeScript reproduced the
+same 21 diagnostics as the base using the branch lockfile. Backend passed 772/784
+on each Python version and 64/64 targeted tests. Nine non-billing failures and
+provider error risks are documented in the separate plan. No backend or billing
+edits in this audit. Physical checks, builds and deployment remain outstanding.
+
+## Earlier Android checkpoint · 2026-12-14 · review completed through item 73
 
 All 73 items have been reviewed. The numbered entries below are current.
 - 51 FIXED+TESTED and 4 TESTED. Tests include mocked providers and model checks.
@@ -285,9 +306,9 @@ update this register and push at each checkpoint.
 44. Campsite Index verify auto data sources/scoring - PARTIAL (model and real data tested, app provider path pending)
 45. Truck Stops remove duplicate business names - FIXED+TESTED
 46. Truck Stops bottom nav overlap - FIXED (phone check pending)
-47. Weigh Stations reliable operating status - PARTIAL (no verified live status feed)
-48. Weigh Stations improve names/highway ID - PARTIAL (only mapped highway or street)
-49. Weigh Stations verify location completeness - PARTIAL (provider caps verified, national completeness unknown)
+47. Weigh Stations reliable operating status - PARTIAL (state directories added, no verified live status feed)
+48. Weigh Stations improve names/highway ID - PARTIAL (Caltrans route and direction added, other states depend on mapped names)
+49. Weigh Stations verify location completeness - PARTIAL (53 California points added, national completeness unknown)
 50. Weigh Stations commercial nav disclaimer - FIXED+TESTED
 51. Truck Parking street addresses - FIXED+TESTED
 52. Truck Parking free vs paid - PARTIAL (optional matching map data, confirmation required)

@@ -14,3 +14,13 @@ export function getTruckRestrictionsResultMessage(
   }
   return '';
 }
+
+export function restrictionMessage(os:string, rows:unknown[] | null | undefined, message?:string) {
+  if (os === 'android') {
+    if (message) return message;
+    if (!rows?.length) return 'No mapped restrictions returned. Road clearance remains unverified.';
+    return getTruckRestrictionsResultMessage(rows, message);
+  }
+  return rows && rows.length === 0
+    ? 'No truck restrictions found in this area. Try increasing the search radius.' : '';
+}

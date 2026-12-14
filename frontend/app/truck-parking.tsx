@@ -1,3 +1,4 @@
+import DirectoryLinks from '../lib/android/DirectoryLinks';
 import Facility from '../lib/android/Facility';
 import { Platform } from 'react-native';
 import { within, parkingDetails } from '../lib/android/truck';
@@ -198,6 +199,7 @@ export default function TruckParkingScreen() {
             )}
           </TouchableOpacity>
 
+          {android && <DirectoryLinks kind="parking"/>}
           <InfoBanner
             message={android ? 'Confirm truck access, fees, reservations and overnight rules with the operator. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}

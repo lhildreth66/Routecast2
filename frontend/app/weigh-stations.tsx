@@ -1,3 +1,5 @@
+import { californiaStations } from '../lib/android/caltrans';
+import DirectoryLinks from '../lib/android/DirectoryLinks';
 import Facility from '../lib/android/Facility';
 import { Platform } from 'react-native';
 import { within, stationName } from '../lib/android/truck';
@@ -50,7 +52,27 @@ export default function WeighStationsScreen() {
     await triggerGps();
   };
 
+  const [inventory,setInventory] = useState(false);
+
+  const checkCalifornia = () => {
+    setInventory(true);
+    setExpandedStations(new Set());
+    setStations([]);
+    if (!latitude || !longitude || !/^\d+$/.test(searchRadius) || !Number.isSafeInteger(+searchRadius) || +searchRadius < 1) {
+      setError('Select a location and enter a positive whole number of miles.');
+      return;
+    }
+    const points = californiaStations(+latitude,+longitude,+searchRadius);
+    setStations(points);
+    setError(points.length ? '' : 'No California inventory points in this radius. Other states are not included.');
+  };
+
   const searchStations = async () => {
+    if (android) {
+      setInventory(false);
+      setStations([]);
+      setExpandedStations(new Set());
+    }
     const parsedLat = parseFloat(latitude);
     const parsedLon = parseFloat(longitude);
     if (isNaN(parsedLat) || isNaN(parsedLon)) {
@@ -61,7 +83,6 @@ export default function WeighStationsScreen() {
       setError('Enter a positive whole number of miles.');
       return;
     }
-    if (android) setExpandedStations(new Set());
     setLoading(true);
     setStations([]);
     setError('');
@@ -89,7 +110,8 @@ export default function WeighStationsScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await searchStations();
+    if (android && inventory) checkCalifornia();
+    else await searchStations();
     setRefreshing(false);
   };
 
@@ -178,13 +200,23 @@ export default function WeighStationsScreen() {
             )}
           </TouchableOpacity>
 
+          {android && <>
+            <TouchableOpacity style={styles.searchButton} disabled={loading} onPress={checkCalifornia}>
+              <Text style={styles.searchButtonText}>Check California inventory offline</Text>
+            </TouchableOpacity>
+            <Text style={[styles.infoText,{flex:0}]}>California only · 53 Caltrans points dated Dec 14, 2026. Distances are straight-line estimates. Live status is unknown.</Text>
+            <TouchableOpacity accessibilityRole="link" onPress={()=>Linking.openURL('https://publish.data.ca.gov/dataset/commercial-vehicle-enforcement-facilities').catch(()=>Alert.alert('Could not open Caltrans data'))}>
+              <Text style={{color:'#67e8f9',paddingVertical:8}}>Caltrans · Commercial Vehicle Enforcement Facilities · adapted under CC Attribution ↗</Text>
+            </TouchableOpacity>
+            <DirectoryLinks kind="weigh"/>
+          </>}
           <InfoBanner
-            message={android ? 'Partial directory with up to 10 results. The search provider prioritizes locations within 31 miles, even for larger radii. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android && inventory ? 'This inventory does not confirm station activity or authorize bypass. Follow posted instructions. Standard maps do not provide commercial truck routing.' : android ? 'Partial directory with up to 10 results. The search provider prioritizes locations within 31 miles, even for larger radii. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
           {error ? (
-            <TouchableOpacity style={styles.errorBox} onPress={searchStations}>
+            <TouchableOpacity style={styles.errorBox} onPress={android && inventory ? checkCalifornia : searchStations}>
               <Ionicons name="alert-circle" size={20} color="#ef4444" />
               <Text style={styles.errorText}>{error}</Text>
             </TouchableOpacity>
@@ -193,7 +225,7 @@ export default function WeighStationsScreen() {
 
         {stations.length > 0 && (
           <View style={styles.resultsContainer}>
-            <Text style={styles.resultsTitle}>Found {stations.length} Weigh Station{stations.length !== 1 ? 's' : ''}</Text>
+            <Text style={styles.resultsTitle}>{android && inventory ? 'Caltrans · ' : ''}Found {stations.length} Weigh Station{stations.length !== 1 ? 's' : ''}</Text>
             
             {stations.map((station, index) => {
               const isExpanded = expandedStations.has(index);
@@ -238,7 +270,7 @@ export default function WeighStationsScreen() {
 
                   {isExpanded && (
                     <View style={styles.stationDetails}>
-                      {android && <Facility place={station} kind="weigh"/>}
+                      {android && !inventory && <Facility place={station} kind="weigh"/>}
                       <View style={styles.infoBox}>
                         <Ionicons name="information-circle" size={20} color="#3b82f6" />
                         <Text style={styles.infoText}>

@@ -62,7 +62,14 @@ export default function WeatherAlertsScreen() {
   const goHome = () => router.replace('/');
   const params = useLocalSearchParams();
   const routeData = params.routeData ? JSON.parse(params.routeData as string) : null;
-  const bridgeAlertsEnabled = params.bridgeAlertsEnabled === 'true';
+  const android = Platform.OS === 'android';
+  const structured = Array.isArray(routeData?.bridge_clearance_alerts) ? routeData.bridge_clearance_alerts : [];
+  const bridgeAlertsEnabled = params.bridgeAlertsEnabled === 'true' ||
+    (android && (routeData?.bridge_alerts_enabled === true || structured.length > 0));
+  const bridgeWarnings = android
+    ? structured.map((bridge: {warning?:string; bridge_name?:string}) =>
+        bridge?.warning || bridge?.bridge_name || 'Low clearance reported. Verify before travel.')
+    : routeData?.trucker_warnings;
   const [expandedBridge, setExpandedBridge] = useState<Set<number>>(new Set());
   
   const alerts = useMemo(() => {
@@ -132,7 +139,7 @@ export default function WeatherAlertsScreen() {
   if (!routeData) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : getAndroidHeaderTopPadding(insets.top) }]}>
+        <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : Platform.OS === 'android' ? getAndroidHeaderTopPadding(insets.top) : 16 }]}>
           <Text style={styles.headerTitle}>Weather Alerts</Text>
         </View>
         <View style={styles.errorContainer}>
@@ -148,7 +155,7 @@ export default function WeatherAlertsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : getAndroidHeaderTopPadding(insets.top) }]}>
+      <View style={[styles.header, { paddingTop: Platform.OS === 'ios' ? insets.top + 8 : Platform.OS === 'android' ? getAndroidHeaderTopPadding(insets.top) : 16 }]}>
         <Text style={styles.headerTitle}>⚠️ Weather Alerts</Text>
       </View>
 
@@ -215,6 +222,13 @@ export default function WeatherAlertsScreen() {
                   </View>
                 );
               })
+            ) : android ? (
+              <View style={styles.noAlerts}>
+                <Text style={styles.noAlertsTitle}>
+                  {routeData.hazard_status === 'ready' ? 'No weather alerts returned' : 'Current alerts unavailable'}
+                </Text>
+                <Text style={styles.noAlertsText}>Refresh your route to check current conditions.</Text>
+              </View>
             ) : (
               <View style={styles.noAlerts}>
                 <Ionicons name="checkmark-circle" size={64} color="#22c55e" />
@@ -230,8 +244,8 @@ export default function WeatherAlertsScreen() {
             <Text style={styles.sectionTitle}>🌉 Bridge Height Warnings</Text>
             <Text style={styles.sectionSubtitle}>Low clearance bridges on your route</Text>
           
-            {routeData.trucker_warnings && routeData.trucker_warnings.length > 0 ? (
-              routeData.trucker_warnings.map((warning: string, index: number) => {
+            {bridgeWarnings && bridgeWarnings.length > 0 ? (
+              bridgeWarnings.map((warning: string, index: number) => {
                 const isBridgeExpanded = expandedBridge.has(index);
 
                 const toggle = () => {
@@ -277,6 +291,13 @@ export default function WeatherAlertsScreen() {
                   </TouchableOpacity>
                 );
               })
+            ) : android ? (
+              <View style={styles.noAlerts}>
+                <Text style={styles.noAlertsTitle}>
+                  {routeData.bridge_check_succeeded === true ? 'No mapped low bridges returned' : 'Clearance not confirmed'}
+                </Text>
+                <Text style={styles.noAlertsText}>Map data may be incomplete. Verify posted limits.</Text>
+              </View>
             ) : (
               <View style={styles.noAlerts}>
                 <Ionicons name="checkmark-circle" size={64} color="#22c55e" />

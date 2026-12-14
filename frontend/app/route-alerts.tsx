@@ -98,13 +98,15 @@ const fmtTime = (iso?: string): string | null => {
 // ─── screen ─────────────────────────────────────────────────────────────────
 export default function RouteAlertsScreen() {
   const params = useLocalSearchParams();
-  const fromPush = Platform.OS === 'android' && typeof params.noticeKey === 'string';
+  const android = Platform.OS === 'android';
+  const fromPush = android && typeof params.noticeKey === 'string';
   const notice = fromPush ? notices.get(String(params.noticeKey)) : undefined;
   const insets = useSafeAreaInsets();
   const goBackToRoute = () =>
     router.replace({ pathname: '/route', params: { routeData: params.routeData as string } });
 
   const [routeData, setRouteData] = useState<RouteData | null>(null);
+  const [checkedRoute,setCheckedRoute] = useState<string>();
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [expandedCards, setExpandedCards] = useState<Set<number>>(new Set());
 
@@ -130,13 +132,18 @@ export default function RouteAlertsScreen() {
     if (!routeId) return;
     let active = true;
     setAlertsLoading(true);
-    axios
-      .get(fromPush ? buildUrl('route/weather/alerts/' + routeId) : `${API_BASE}/api/route/weather/alerts/${routeId}`, fromPush ? { timeout: 10000 } : undefined)
+    if (android) setCheckedRoute(undefined);
+    const request = android
+      ? axios.get(buildUrl('route/weather/alerts/' + encodeURIComponent(routeId)), { timeout: 10000 })
+      : axios.get(`${API_BASE}/api/route/weather/alerts/${routeId}`);
+    request
       .then((res) => {
         if (!active) return;
         const payload = res.data || {};
         const fetched: HazardAlert[] = payload.alerts ?? payload.hazard_alerts ?? [];
-        if (fromPush && (payload.status === 'error' || payload.hazard_status === 'error')) return;
+        if (android && (payload.status === 'error' || payload.hazard_status === 'error')) return;
+        if (android && (payload.hazard_status ?? payload.status) === 'ready' &&
+            Array.isArray(payload.alerts ?? payload.hazard_alerts)) setCheckedRoute(routeId);
         if (Array.isArray(fetched) && fetched.length > 0) {
           if (notice?.alertId && fetched.some(a => a.id === notice.alertId || a.alert_id === notice.alertId)) {
             setExpandedCards(new Set([0]));
@@ -150,7 +157,7 @@ export default function RouteAlertsScreen() {
       })
       .catch((e) => console.warn('[route-alerts] follow-up fetch failed:', e.message))
       .finally(() => { if (active) setAlertsLoading(false); });
-    return () => { active = false; };
+    if (android) return () => { active = false; };
   }, [routeData?.id, fromPush, notice]);
 
   const alerts = useMemo<HazardAlert[]>(() => {
@@ -193,7 +200,7 @@ export default function RouteAlertsScreen() {
           styles.header,
           Platform.OS === 'ios'
             ? { paddingTop: insets.top + 8 }
-            : { paddingTop: getAndroidHeaderTopPadding(insets.top) },
+            : Platform.OS === 'android' ? { paddingTop: getAndroidHeaderTopPadding(insets.top) } : {},
         ]}
       >
         {Platform.OS !== 'ios' && (
@@ -233,6 +240,14 @@ export default function RouteAlertsScreen() {
         {fromPush && showAllClear ? (
           <Text style={styles.wbSectionText}>{alertsLoading ? 'Checking current alerts…' :
             'No current alert details available. This message may have expired. Refresh your route to check conditions.'}</Text>
+        ) : android && showAllClear ? (
+          <View style={styles.noAlerts}>
+            <Text style={styles.noAlertsTitle}>
+              {alertsLoading ? 'Checking current alerts…' :
+                checkedRoute && checkedRoute === routeData?.id ? 'No weather alerts returned' : 'Current alerts unavailable'}
+            </Text>
+            <Text style={styles.noAlertsText}>Refresh the route to check current conditions.</Text>
+          </View>
         ) : !showAllClear ? (
           alerts && alerts.length > 0 ? (
             <>

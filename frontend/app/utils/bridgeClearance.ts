@@ -15,3 +15,11 @@ export function getBridgeClearanceDisplayState(
   if (!bridgeCheckSucceeded) return 'could_not_verify';
   return 'confirmed_clear';
 }
+
+/** Preserve the pre-repair empty panel on other platforms. */
+export function bridgePanel(os: string, hasAlerts: boolean, enabled: boolean | undefined,
+  succeeded: boolean | undefined, warnings: number) {
+  if (os === 'android') return getBridgeClearanceDisplayState(hasAlerts, enabled, succeeded);
+  if (hasAlerts) return 'has_alerts';
+  return warnings ? 'legacy_warnings' : 'legacy_empty';
+}

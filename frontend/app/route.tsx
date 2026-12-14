@@ -23,7 +23,7 @@ import axios from 'axios';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
-import { getBridgeClearanceDisplayState } from './utils/bridgeClearance';
+import { bridgePanel } from './utils/bridgeClearance';
 import { dedupeAlerts } from './utils/weatherAlerts';
 import { formatDistanceMiles } from './utils/distanceFormat';
 import {
@@ -1041,10 +1041,12 @@ export default function RouteScreen() {
         {/* Bridge Height Hazards Tab */}
         {activeTab === 'bridges' && (() => {
           const bridgeAlerts = routeData.bridge_clearance_alerts || [];
-          const bridgeDisplayState = getBridgeClearanceDisplayState(
+          const bridgeDisplayState = bridgePanel(
+            Platform.OS,
             bridgeAlerts.length > 0,
             routeData.bridge_alerts_enabled,
-            routeData.bridge_check_succeeded
+            routeData.bridge_check_succeeded,
+            routeData.trucker_warnings?.length ?? 0
           );
           return (
           <View style={styles.bridgesTab}>
@@ -1093,12 +1095,24 @@ export default function RouteScreen() {
                   that the route is clear — watch for low-clearance warning signs and verify manually.
                 </Text>
               </View>
+            ) : Platform.OS === 'android' ? (
+              <View style={styles.noBridgeAlerts}>
+                <Ionicons name="information-circle" size={64} color="#f59e0b" />
+                <Text style={styles.noBridgeTitle}>
+                  {bridgeDisplayState === 'confirmed_clear' ? 'No mapped low bridges returned' : 'Clearance not confirmed'}
+                </Text>
+                <Text style={styles.noBridgeText}>
+                  {bridgeDisplayState === 'confirmed_clear'
+                    ? 'Map coverage can be incomplete. Verify posted clearances before travel.'
+                    : 'Check Trucker Mode and your measured vehicle height. No verified clearance result is available.'}
+                </Text>
+              </View>
             ) : (
               <View style={styles.noBridgeAlerts}>
                 <Ionicons name="checkmark-circle" size={64} color="#22c55e" />
                 <Text style={styles.noBridgeTitle}>All Clear!</Text>
                 <Text style={styles.noBridgeText}>
-                  {bridgeDisplayState === 'confirmed_clear'
+                  {bridgeDisplayState === 'legacy_warnings'
                     ? "No low bridges detected for your vehicle height."
                     : "Enable Trucker Mode and enter your vehicle height on the home screen to see bridge clearance alerts."}
                 </Text>

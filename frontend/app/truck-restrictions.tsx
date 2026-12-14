@@ -12,7 +12,7 @@ import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError } from './utils/premiumScreenErrors';
-import { getTruckRestrictionsResultMessage } from './utils/truckRestrictions';
+import { restrictionMessage } from './utils/truckRestrictions';
 
 interface TruckRestriction {
   name: string;
@@ -74,7 +74,7 @@ export default function TruckRestrictionsScreen() {
       });
       const payload = Platform.OS === 'android' ? restrictionResponse(resp.data) : resp.data;
       setRestrictions(payload.restrictions || []);
-      const resultMessage = getTruckRestrictionsResultMessage(payload.restrictions, payload.message);
+      const resultMessage = restrictionMessage(Platform.OS, payload.restrictions, payload.message);
       if (resultMessage) {
         setError(resultMessage);
       }
