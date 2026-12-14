@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import Campsite from '../lib/android/Campsite';
 import React, { useState } from 'react';
 import {
   View,
@@ -29,7 +31,9 @@ interface CampsiteIndexResult {
   explanations: string[];
 }
 
-export default function CampsiteIndexScreen() {
+export default Platform.OS === 'android' ? Campsite : CampsiteIndexScreen;
+
+function CampsiteIndexScreen() {
   const router = useRouter();
 
   // ── Location (manual search + explicit GPS only) ────────────────────

@@ -7,7 +7,20 @@ Status values: FIXED | TESTED | PENDING | BLOCKED | NOT STARTED
 This file is the canonical register (supersedes the copy in the Copilot
 memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
 
-## Current checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
+### Android Campsite Index (38–44)
+
+The shared auto endpoint calls undefined _fetch_wind_data and _fetch_terrain_data.
+Android bypasses it. Explicit lookup sends the selected point directly to existing
+NWS and OSM Overpass providers. The NWS grid supplies forecast gusts. Nearby mapped
+trees and road classes are editable estimates. Each lookup can fail independently.
+Slope, actual signal and road passability require observations. Never substitute
+the old default scores on error. The complete index needs all six inputs.
+Local scoring follows campsite_index_service.py with percentage inputs. Ten Jest
+cases pass with fixtures, including units, validity, weights and partial failures.
+No additional TypeScript diagnostics. Check live coverage, insets, dark theme,
+large text and 3-button navigation on Android. No shared server edits.
+
+## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
 Physical Android checks remain open. The Dec 13 report below is historical.
@@ -38,7 +51,7 @@ Updated tally (73): 16 fixed/tested, 1 fixed awaiting phone check (64), 2 partia
   verify small-screen/large-text wrapping and offline fallback, then check route
   origin and radar centering. No phone timings or live geocoder results claimed.
 
-Next in the Dec 13 sequence: 38 and 39, then 73. Preserve Android-only scope.
+See the latest checkpoints above for subsequent repairs.
 
 ## Historical end-of-day status (2026-12-13)
 
@@ -150,13 +163,13 @@ update this register and push at each checkpoint.
 35. Cellular investigate real terrain elevation data - NOT STARTED
 36. Cellular carrier-specific predictions - NOT STARTED
 37. Cellular investigate free FCC coverage data - NOT STARTED
-38. Campsite Index Automatic mode server failure - NOT STARTED
-39. Campsite Index independent error handling per source - NOT STARTED
-40. Campsite Index Back button overlaps status bar - NOT STARTED
-41. Campsite Index bottom nav overlap - NOT STARTED
-42. Campsite Index match dark theme - NOT STARTED
-43. Campsite Index simplify manual inputs - NOT STARTED
-44. Campsite Index verify auto data sources/scoring - NOT STARTED
+38. Campsite Index Automatic mode server failure - FIXED+TESTED (Android fallback, device verification pending)
+39. Campsite Index independent error handling per source - FIXED+TESTED (Android fallback, device verification pending)
+40. Campsite Index Back button overlaps status bar - FIXED (phone check pending)
+41. Campsite Index bottom nav overlap - FIXED (phone check pending)
+42. Campsite Index match dark theme - FIXED (phone check pending)
+43. Campsite Index simplify manual inputs - FIXED+TESTED
+44. Campsite Index verify auto data sources/scoring - PARTIAL (model tested, live data unverified)
 45. Truck Stops remove duplicate business names - NOT STARTED
 46. Truck Stops bottom nav overlap - NOT STARTED
 47. Weigh Stations reliable operating status - NOT STARTED
