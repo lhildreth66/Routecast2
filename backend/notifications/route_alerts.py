@@ -1239,6 +1239,7 @@ class CriticalRouteAlertWorker:
         user_id = monitor_doc.get("user_id") or token
         token_suffix = (token or "")[-6:]
 
+        run_label = run_id or self._current_run_id
         web_sub = None
         try:
             web_sub = self.service.db.web_push_subscriptions.find_one({"user_id": user_id}) if user_id else None
@@ -1256,7 +1257,6 @@ class CriticalRouteAlertWorker:
         if not current_route_id and route_id:
             current_route_id = route_id  # fallback when no state is persisted
 
-        run_label = run_id or self._current_run_id
         if not current_route_id or not route_id or route_id != current_route_id:
             stats["skipped"] += 1
             stats["skipped_current_route"] += 1
