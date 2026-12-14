@@ -91,7 +91,10 @@ export async function queryMap(query:string):Promise<Point[]> {
     try {
       const res = await axios.post('https://'+host+'/api/interpreter', 'data='+encodeURIComponent(query),
         {timeout:6000, headers:{'Content-Type':'application/x-www-form-urlencoded'}});
-      if (Array.isArray(res.data?.elements) && !res.data.remark) return res.data.elements;
+      if (Array.isArray(res.data?.elements) && !res.data.remark && !res.data.error && !res.data.errors &&
+          res.data.elements.every((e: unknown) => e !== null && typeof e === 'object' && !Array.isArray(e))) {
+        return res.data.elements;
+      }
     } catch { /* Try the existing alternate mirror. */ }
   }
   throw Error('Map data unavailable');
