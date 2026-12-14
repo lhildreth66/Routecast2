@@ -1123,7 +1123,7 @@ export default function RouteScreen() {
             {routeData.trucker_warnings && routeData.trucker_warnings.length > 0 && (
               <View style={styles.truckOpsSection}>
                 <View style={styles.truckOpsSectionHeader}>
-                  <Ionicons name="truck" size={18} color="#f59e0b" />
+                  <Ionicons name="bus-outline" size={18} color="#f59e0b" />
                   <Text style={styles.truckOpsSectionTitle}>Truck Operational Alerts</Text>
                   <View style={styles.truckOpsBadge}>
                     <Text style={styles.truckOpsBadgeText}>{routeData.trucker_warnings.length}</Text>
