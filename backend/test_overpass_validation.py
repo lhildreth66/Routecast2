@@ -34,3 +34,51 @@ def test_bridge_requires_all_referenced_nodes():
         validate_overpass_payload(data, geometry="bridge")
     data["elements"].append({"type": "node", "id": 2, "lat": 35.1, "lon": -78.1})
     assert validate_overpass_payload(data, geometry="bridge") is data
+
+
+import asyncio
+from services.overpass_validation import fetch_validated_overpass
+
+
+class FakeResponse:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+def test_mirror_with_error_remark_is_not_selected():
+    calls = []
+
+    async def post(url):
+        calls.append(url)
+        return FakeResponse({"elements": [], **({"remark": "timeout"} if url == "bad" else {})})
+
+    assert asyncio.run(fetch_validated_overpass(post, ["bad", "good"])) == {"elements": []}
+    assert calls == ["bad", "good"]
+
+
+def test_all_invalid_mirrors_raise():
+    async def post(url):
+        return FakeResponse({"error": "busy"})
+
+    with pytest.raises(InvalidOverpassPayload):
+        asyncio.run(fetch_validated_overpass(post, ["one", "two"]))
+
+
+def test_slow_mirrors_do_not_multiply_total_deadline():
+    calls = []
+
+    async def post(url):
+        calls.append(url)
+        await asyncio.sleep(10)
+
+    with pytest.raises(InvalidOverpassPayload):
+        asyncio.run(fetch_validated_overpass(
+            post, ["a", "b", "c"], total_timeout=0.025, attempt_timeout=1
+        ))
+    assert calls == ["a"]
