@@ -1572,7 +1572,7 @@ async def get_noaa_alerts(lat: float, lon: float) -> Tuple[List[WeatherAlert], s
 
             for feat in features[:ALERTS_PER_WAYPOINT]:
                 props = feat.get("properties") or {}
-                alert_id = props.get("id") or feat.get("id") or stable_fallback_alert_id(props)
+                alert_id = props.get("id") or feat.get("id") or stable_fallback_alert_id({**props, "geometry": feat.get("geometry")})
                 alerts.append(
                     WeatherAlert(
                         id=str(alert_id),
@@ -5033,7 +5033,7 @@ async def get_route_weather_alerts(
             for candidate in [props.get("id"), props.get("@id"), getattr(alert, "id", None)]:
                 if candidate:
                     return str(candidate)
-            return stable_fallback_alert_id(props)
+            return stable_fallback_alert_id({**props, "geometry": getattr(alert, "geometry", None)})
 
         nws_raw_count = 0
         # Keep raw NWS features and attach computed distance/ETA; avoid synthetic card synthesis.
@@ -5055,12 +5055,14 @@ async def get_route_weather_alerts(
                     continue
                 nws_raw_count += 1
                 alert_id = _alert_union_id(alert)
-                content_key = alert_content_key(alert.properties or alert.model_dump())
-                alert_id = union_id_by_content.setdefault(content_key, alert_id)
+                props = {**alert.model_dump(), **(alert.properties or {})}
+                content_key = alert_content_key(props)
+                if content_key is not None:
+                    alert_id = union_id_by_content.setdefault(content_key, alert_id)
                 # Keep the closest distance/ETA for the same alert id.
                 if alert_id in union_raw:
                     existing = union_raw[alert_id]
-                    if wp_distance < (existing.get("distance_miles") or float("inf")):
+                    if wp_distance < existing.get("distance_miles", float("inf")):
                         existing["distance_miles"] = wp_distance
                         existing["eta_minutes"] = wp_eta
                     continue
