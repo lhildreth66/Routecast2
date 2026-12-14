@@ -1,3 +1,4 @@
+import { listenForAlerts, notices } from '../lib/android/pushRoute';
 import { Stack, router, useRootNavigationState, usePathname } from 'expo-router';
 import Head from 'expo-router/head';
 import { StatusBar } from 'expo-status-bar';
@@ -164,6 +165,24 @@ function NativePushRegistrar() {
   return null;
 }
 
+function AndroidAlertNavigation() {
+  const { accessToken, user, isLoading, hasHydrated } = useAuth();
+  const root = useRootNavigationState();
+  const path = usePathname();
+  const ready = !!root?.key && hasHydrated && !isLoading && !!accessToken && !!user &&
+    hasActiveSubscription(user) && (path === '/' || (!AUTH_ENTRY_ROUTES.has(path) && path !== '/landing'));
+  useEffect(() => {
+    if (!ready) return;
+    return listenForAlerts(Notifications, notice => {
+      const key = String(Date.now()) + '-' + String(notices.size);
+      notices.set(key, notice);
+      if (notices.size > 10) notices.delete(Array.from(notices.keys())[0]);
+      router.push({ pathname: '/route-alerts', params: { noticeKey: key } });
+    });
+  }, [ready]);
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <AuthProvider>
@@ -176,6 +195,7 @@ export default function RootLayout() {
       )}
       <StatusBar style="light" />
       <NativePushRegistrar />
+      {Platform.OS === 'android' && <AndroidAlertNavigation />}
       <WebGate />
       <NativeAuthGuard />
       <PaywallGuard />

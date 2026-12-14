@@ -22,6 +22,8 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { notices, prioritize } from '../lib/android/pushRoute';
+import { buildUrl } from '../lib/apiConfig';
 import axios from 'axios';
 import { getAndroidHeaderTopPadding } from './utils/layoutInsets';
 import { dedupeAlerts, getAlertLevelStyle, getLegacyAlertLevelStyle } from './utils/weatherAlerts';
@@ -96,6 +98,8 @@ const fmtTime = (iso?: string): string | null => {
 // ─── screen ─────────────────────────────────────────────────────────────────
 export default function RouteAlertsScreen() {
   const params = useLocalSearchParams();
+  const fromPush = Platform.OS === 'android' && typeof params.noticeKey === 'string';
+  const notice = fromPush ? notices.get(String(params.noticeKey)) : undefined;
   const insets = useSafeAreaInsets();
   const goBackToRoute = () =>
     router.replace({ pathname: '/route', params: { routeData: params.routeData as string } });
@@ -106,6 +110,11 @@ export default function RouteAlertsScreen() {
 
   // Parse routeData param on mount
   useEffect(() => {
+    if (fromPush) {
+      setRouteData({ id: notice?.routeId });
+      setExpandedCards(new Set());
+      return;
+    }
     if (params.routeData) {
       try {
         setRouteData(JSON.parse(params.routeData as string));
@@ -113,19 +122,25 @@ export default function RouteAlertsScreen() {
         console.error('[route-alerts] Failed to parse routeData param:', e);
       }
     }
-  }, [params.routeData]);
+  }, [params.routeData, fromPush, notice]);
 
   // Follow-up fetch – same as route.tsx so we get live NWS alerts
   useEffect(() => {
     const routeId = routeData?.id;
     if (!routeId) return;
+    let active = true;
     setAlertsLoading(true);
     axios
-      .get(`${API_BASE}/api/route/weather/alerts/${routeId}`)
+      .get(fromPush ? buildUrl('route/weather/alerts/' + routeId) : `${API_BASE}/api/route/weather/alerts/${routeId}`, fromPush ? { timeout: 10000 } : undefined)
       .then((res) => {
+        if (!active) return;
         const payload = res.data || {};
         const fetched: HazardAlert[] = payload.alerts ?? payload.hazard_alerts ?? [];
-        if (fetched.length > 0) {
+        if (fromPush && (payload.status === 'error' || payload.hazard_status === 'error')) return;
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          if (notice?.alertId && fetched.some(a => a.id === notice.alertId || a.alert_id === notice.alertId)) {
+            setExpandedCards(new Set([0]));
+          }
           setRouteData((prev) =>
             prev
               ? { ...prev, hazard_alerts: fetched, alerts: fetched, hazard_status: 'ready' } as RouteData
@@ -134,14 +149,16 @@ export default function RouteAlertsScreen() {
         }
       })
       .catch((e) => console.warn('[route-alerts] follow-up fetch failed:', e.message))
-      .finally(() => setAlertsLoading(false));
-  }, [routeData?.id]);
+      .finally(() => { if (active) setAlertsLoading(false); });
+    return () => { active = false; };
+  }, [routeData?.id, fromPush, notice]);
 
   const alerts = useMemo<HazardAlert[]>(() => {
     if (!routeData) return [];
     const list = (routeData as any).alerts ?? routeData.hazard_alerts ?? [];
+    if (notice) return dedupeAlerts(prioritize(list, notice.alertId));
     return Platform.OS === 'android' ? dedupeAlerts(list) : list;
-  }, [routeData]);
+  }, [routeData, notice]);
 
   const hazardSegments = useMemo<any[]>(() => {
     return Array.isArray(routeData?.turn_by_turn)
@@ -208,7 +225,15 @@ export default function RouteAlertsScreen() {
         {/* Bridge height alerts live on the dedicated Bridge Alerts tab (route.tsx). */}
 
         {/* ── Weather / Hazard Alerts Section ─────────────────────────── */}
-        {!showAllClear ? (
+        {notice && <View style={{ marginBottom: 18 }}>
+          <Text style={styles.wbSectionLabel}>ORIGINAL NOTIFICATION</Text>
+          <Text style={styles.sectionTitle}>{notice.title}</Text>
+          {!!notice.body && <Text style={styles.wbSectionText}>{notice.body}</Text>}
+        </View>}
+        {fromPush && showAllClear ? (
+          <Text style={styles.wbSectionText}>{alertsLoading ? 'Checking current alerts…' :
+            'No current alert details available. This message may have expired. Refresh your route to check conditions.'}</Text>
+        ) : !showAllClear ? (
           alerts && alerts.length > 0 ? (
             <>
               <View style={[styles.sectionHeader, { marginBottom: 10 }]}>

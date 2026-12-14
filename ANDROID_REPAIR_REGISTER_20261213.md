@@ -20,6 +20,15 @@ cases pass with fixtures, including units, validity, weights and partial failure
 No additional TypeScript diagnostics. Check live coverage, insets, dark theme,
 large text and 3-button navigation on Android. No shared server edits.
 
+### Android route notification taps (73)
+
+Mounted a response listener after Android navigation and existing session guards
+are ready. Handles single, summary and legacy route alerts, including the saved
+cold-start response. Show original content even when route context has expired.
+Prioritize and expand the matching live alert. Never show All Clear for a missing
+notification context. Seven mocked Jest tests passed. Verify actual foreground,
+background and terminated taps on a signed-in phone. No delivery changes.
+
 ## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
@@ -257,7 +266,7 @@ update this register and push at each checkpoint.
 70. Home: restore Favorites save - NOT STARTED
 71. Home: truncated Boondockers/Tractor Trailer/How To Use buttons - NOT STARTED
 72. Home: split vehicle height feet/inches - NOT STARTED
-73. Push notifications disappear instead of opening alert (fg/bg/terminated) - NOT STARTED
+73. Push notifications disappear instead of opening alert (fg/bg/terminated) - FIXED+TESTED (Android device checks pending)
 
 ## Notes / findings log
 (append here as work progresses)
