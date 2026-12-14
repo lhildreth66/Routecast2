@@ -1,10 +1,12 @@
+import AndroidGpsText from '../lib/components/AndroidGpsText';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert } from 'react-native';
+import { Platform, View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert } from 'react-native';
 import axios from 'axios';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
+import { getPosition, requestPermission } from '../lib/deviceLocation';
 import { API_BASE, buildUrl } from './apiConfig';
 
 export default function TerrainShadeScreen() {
@@ -14,7 +16,8 @@ export default function TerrainShadeScreen() {
   const [date, setDate] = useState('2026-06-15');
 
   const [loading, setLoading] = useState(false);
-  const [locationLoading, setLocationLoading] = useState(true);
+  const [locationLoading, setLocationLoading] = useState(Platform.OS !== 'android');
+  const [gps, setGps] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string>('');
 
@@ -23,19 +26,20 @@ export default function TerrainShadeScreen() {
   const refreshLocation = async () => {
     setLocationLoading(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await requestPermission();
       if (status !== 'granted') {
         Alert.alert('Permission Denied', 'Location permission is required.');
         setLocationLoading(false);
         return;
       }
 
-      const location = await Location.getCurrentPositionAsync({
+      const location = await getPosition({
         accuracy: Location.Accuracy.Balanced,
       });
-      setLatitude(location.coords.latitude.toFixed(4));
-      setLongitude(location.coords.longitude.toFixed(4));
-      Alert.alert('Location Updated', `Refreshed to: ${location.coords.latitude.toFixed(4)}, ${location.coords.longitude.toFixed(4)}`);
+      setLatitude(location.coords.latitude.toFixed(Platform.OS === 'android' ? 6 : 4));
+      setLongitude(location.coords.longitude.toFixed(Platform.OS === 'android' ? 6 : 4));
+      if (Platform.OS === 'android') setGps(true);
+      else Alert.alert('Location Updated', `Refreshed to: ${location.coords.latitude.toFixed(4)}, ${location.coords.longitude.toFixed(4)}`);
     } catch (err) {
       Alert.alert('Error', 'Failed to refresh location');
     } finally {
@@ -77,7 +81,10 @@ export default function TerrainShadeScreen() {
           <View style={styles.locationInfo}>
             <Ionicons name="location" size={16} color="#fbbf24" />
             <Text style={styles.locationText}>
-              {locationLoading ? 'Getting location...' : `Analyzing: ${latitude}, ${longitude}`}
+              {gps && !locationLoading ? <AndroidGpsText lat={Number(latitude)} lon={Number(longitude)} />
+                : Platform.OS === 'android' && !locationLoading && (!latitude || !longitude)
+                  ? 'Enter coordinates or tap refresh for GPS'
+                  : locationLoading ? 'Getting location...' : `Analyzing: ${latitude}, ${longitude}`}
             </Text>
             {!locationLoading && (
               <TouchableOpacity onPress={refreshLocation} style={styles.refreshBtn}>
@@ -90,7 +97,7 @@ export default function TerrainShadeScreen() {
             <Text style={styles.label}>Latitude</Text>
             <TextInput
               value={latitude}
-              onChangeText={setLatitude}
+              onChangeText={Platform.OS === 'android' ? value => { setGps(false); setLatitude(value); } : setLatitude}
               keyboardType="numeric"
               style={styles.input}
               placeholder="e.g., 34.05"
@@ -102,7 +109,7 @@ export default function TerrainShadeScreen() {
             <Text style={styles.label}>Longitude</Text>
             <TextInput
               value={longitude}
-              onChangeText={setLongitude}
+              onChangeText={Platform.OS === 'android' ? value => { setGps(false); setLongitude(value); } : setLongitude}
               keyboardType="numeric"
               style={styles.input}
               placeholder="e.g., -111.03"

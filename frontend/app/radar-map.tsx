@@ -14,7 +14,7 @@ import { router } from 'expo-router';
 const goHome = () => router.replace('/');
 import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
-import * as Location from 'expo-location';
+import { getPosition, requestPermission } from '../lib/deviceLocation';
 import { API_BASE, buildUrl } from '../lib/apiConfig';
 
 interface AlertFeature {
@@ -53,12 +53,12 @@ export default function RadarMapScreen() {
     try {
       // Get user location
       console.log('[RadarMap] Requesting location permission...');
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await requestPermission();
       console.log('[RadarMap] Location permission status:', status);
       
       if (status === 'granted') {
         console.log('[RadarMap] Getting current position...');
-        const location = await Location.getCurrentPositionAsync({});
+        const location = await getPosition({});
         setUserLocation({
           lat: location.coords.latitude,
           lon: location.coords.longitude,

@@ -49,6 +49,7 @@ import { WebView } from 'react-native-webview';
 import { useAuth } from '../contexts/AuthContext';
 import * as Notifications from 'expo-notifications';
 import * as Location from 'expo-location';
+import { getPosition, requestPermission } from '../lib/deviceLocation';
 import { registerWebPush, deleteWebPushSubscription } from '../lib/webPush';
 import Constants from 'expo-constants';
 import { buildRoutingOrigin, hasUsableOrigin, applyCurrentLocationSentinel } from './utils/originSelection';
@@ -465,7 +466,7 @@ export default function HomeScreen() {
   const useCurrentLocationForOrigin = async () => {
     setOriginLocationLoading(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await requestPermission();
       if (status !== 'granted') {
         Alert.alert(
           'Location Permission Required',
@@ -474,7 +475,7 @@ export default function HomeScreen() {
         );
         return;
       }
-      const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const location = await getPosition({ accuracy: Location.Accuracy.Balanced });
       setOriginCoords({ lat: location.coords.latitude, lon: location.coords.longitude });
       setOriginIsCurrentLocation(true);
       setOrigin('Current Location');

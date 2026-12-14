@@ -5,8 +5,10 @@
  * Uses useLocationSearch hook values passed as props.
  */
 
+import AndroidGpsText from './AndroidGpsText';
 import React from 'react';
 import {
+  Platform,
   View,
   Text,
   TextInput,
@@ -96,6 +98,10 @@ export default function LocationSearchBox({
                 <Ionicons name="close-circle" size={15} color="#6b7280" />
               </TouchableOpacity>
             </>
+          ) : hasLocation && Platform.OS === 'android' ? (
+            <Text style={[styles.chipText, { color: accentColor }]}>
+              <AndroidGpsText lat={Number(lat)} lon={Number(lon)} />
+            </Text>
           ) : hasLocation ? (
             <>
               <Ionicons name="navigate" size={13} color={accentColor} />

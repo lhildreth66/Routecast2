@@ -1,6 +1,8 @@
+import AndroidGpsText from './AndroidGpsText';
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { Platform, View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import * as Location from 'expo-location';
+import { getPosition, requestPermission } from '../deviceLocation';
 import { Ionicons } from '@expo/vector-icons';
 
 interface LocationDisplayProps {
@@ -18,7 +20,7 @@ export default function LocationDisplay({ onLocationChange, compact = false }: L
     setLoading(true);
     setError(null);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await requestPermission();
       if (status !== 'granted') {
         setError('Location permission denied');
         if (showAlert) {
@@ -32,7 +34,7 @@ export default function LocationDisplay({ onLocationChange, compact = false }: L
         return;
       }
 
-      const location = await Location.getCurrentPositionAsync({
+      const location = await getPosition({
         accuracy: Location.Accuracy.Balanced,
       });
       
@@ -44,7 +46,7 @@ export default function LocationDisplay({ onLocationChange, compact = false }: L
       onLocationChange(lat, lon);
       
       if (showAlert) {
-        Alert.alert('Location Updated', `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+        Alert.alert('Location Updated', `${lat.toFixed(Platform.OS === 'android' ? 6 : 4)}, ${lon.toFixed(Platform.OS === 'android' ? 6 : 4)}`);
       }
     } catch (err: any) {
       setError('Unable to get location');
@@ -60,6 +62,9 @@ export default function LocationDisplay({ onLocationChange, compact = false }: L
     fetchLocation(false);
   }, []);
 
+  const androidFix = Platform.OS === 'android' && latitude != null && longitude != null
+    ? <AndroidGpsText lat={latitude} lon={longitude} /> : null;
+
   if (compact) {
     return (
       <View style={styles.compactContainer}>
@@ -69,6 +74,8 @@ export default function LocationDisplay({ onLocationChange, compact = false }: L
             <ActivityIndicator size="small" color="#06b6d4" style={{ marginLeft: 8 }} />
           ) : error ? (
             <Text style={styles.compactError}>{error}</Text>
+          ) : androidFix ? (
+            <Text style={[styles.compactText, { flex: 1 }]}>{androidFix}</Text>
           ) : (
             <Text style={styles.compactText}>
               {latitude?.toFixed(4)}, {longitude?.toFixed(4)}
@@ -121,6 +128,8 @@ export default function LocationDisplay({ onLocationChange, compact = false }: L
           <Text style={styles.errorText}>{error}</Text>
           <Text style={styles.retryText}>Tap to retry</Text>
         </TouchableOpacity>
+      ) : androidFix ? (
+        <Text style={styles.coordValue}>{androidFix}</Text>
       ) : (
         <View style={styles.coordsContainer}>
           <View style={styles.coordBox}>

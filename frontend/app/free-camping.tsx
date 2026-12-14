@@ -1,3 +1,4 @@
+import AndroidGpsText from '../lib/components/AndroidGpsText';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl, Platform } from 'react-native';
 import axios from 'axios';
@@ -5,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
+import { getPosition, requestPermission } from '../lib/deviceLocation';
 import { API_BASE, buildUrl } from '../lib/apiConfig';
 import InfoBanner from '../lib/components/InfoBanner';
 
@@ -50,8 +52,8 @@ const dedupeSpots = (spots: CampingSpot[]): CampingSpot[] => {
 
 export default function FreeCampingScreen() {
   const router = useRouter();
-  const [latitude, setLatitude] = useState('34.05');
-  const [longitude, setLongitude] = useState('-111.03');
+  const [latitude, setLatitude] = useState(Platform.OS === 'android' ? '' : '34.05');
+  const [longitude, setLongitude] = useState(Platform.OS === 'android' ? '' : '-111.03');
   const [searchRadius, setSearchRadius] = useState('25'); // miles
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -121,6 +123,10 @@ export default function FreeCampingScreen() {
   };
 
   const clearManualLocation = () => {
+    if (Platform.OS === 'android') {
+      setLatitude('');
+      setLongitude('');
+    }
     setLocationLabel(null);
     setLocationQuery('');
     setSuggestions([]);
@@ -134,7 +140,7 @@ export default function FreeCampingScreen() {
     clearManualLocation();
     setLocationLoading(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await requestPermission();
       if (status !== 'granted') {
         Alert.alert(
           'Location Permission Required', 
@@ -145,13 +151,13 @@ export default function FreeCampingScreen() {
         return;
       }
 
-      const location = await Location.getCurrentPositionAsync({
+      const location = await getPosition({
         accuracy: Location.Accuracy.Balanced,
         timeInterval: 10000,
         distanceInterval: 0,
       });
-      setLatitude(location.coords.latitude.toFixed(4));
-      setLongitude(location.coords.longitude.toFixed(4));
+      setLatitude(location.coords.latitude.toFixed(Platform.OS === 'android' ? 6 : 4));
+      setLongitude(location.coords.longitude.toFixed(Platform.OS === 'android' ? 6 : 4));
       setLocationLoading(false);
     } catch (err: any) {
       setLocationLoading(false);
@@ -164,6 +170,10 @@ export default function FreeCampingScreen() {
   };
 
   const searchCamping = async () => {
+    if (Platform.OS === 'android' && (!latitude || !longitude)) {
+      Alert.alert('Choose a location', 'Search for a place or use your GPS location first.');
+      return;
+    }
     setLoading(true);
     setSpots([]);
     setError('');
@@ -288,9 +298,17 @@ export default function FreeCampingScreen() {
               ) : (
                 <View style={styles.locationChip}>
                   <Ionicons name="navigate" size={14} color="#06b6d4" />
-                  <Text style={styles.locationChipText} numberOfLines={1}>
-                    {locationLoading ? 'Detecting GPS…' : `GPS · ${latitude}, ${longitude}`}
-                  </Text>
+                  {Platform.OS === 'android' ? (
+                    <Text style={styles.locationChipText}>
+                      {locationLoading ? 'Detecting GPS…' : latitude && longitude
+                        ? <AndroidGpsText lat={Number(latitude)} lon={Number(longitude)} />
+                        : 'Search or use GPS'}
+                    </Text>
+                  ) : (
+                    <Text style={styles.locationChipText} numberOfLines={1}>
+                      {locationLoading ? 'Detecting GPS…' : `GPS · ${latitude}, ${longitude}`}
+                    </Text>
+                  )}
                 </View>
               )}
               <TouchableOpacity

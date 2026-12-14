@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import * as Location from 'expo-location';
+import { getPosition, requestPermission } from './deviceLocation';
 import axios from 'axios';
 import { API_BASE } from './apiConfig';
 
@@ -133,7 +134,7 @@ export function useLocationSearch(sessionKey: string): UseLocationSearchResult {
     clearManualLocation(); // wipe any manual label first
     setLocationLoading(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await requestPermission();
       if (status !== 'granted') {
         Alert.alert(
           'Location Permission Required',
@@ -142,9 +143,9 @@ export function useLocationSearch(sessionKey: string): UseLocationSearchResult {
         );
         return;
       }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const laStr = loc.coords.latitude.toFixed(4);
-      const loStr = loc.coords.longitude.toFixed(4);
+      const loc = await getPosition({ accuracy: Location.Accuracy.Balanced });
+      const laStr = loc.coords.latitude.toFixed(Platform.OS === 'android' ? 6 : 4);
+      const loStr = loc.coords.longitude.toFixed(Platform.OS === 'android' ? 6 : 4);
       setLat(laStr);
       setLon(loStr);
       setLocationLabel(null); // GPS – no label
