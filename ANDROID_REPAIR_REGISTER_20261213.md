@@ -427,3 +427,11 @@ update this register and push at each checkpoint.
 - SESSION RECOVERY (2026-12-13, Claude Code): previous Copilot session interrupted ~19:50
   UTC while investigating items 62/63/64 (no edits made — working tree was clean).
   Register brought into the repo; resuming with items 62/63/64.
+
+## Release preflight checkpoint — 2026-12-14 (continuation)
+
+- 73a20671: app.json Firebase path now points to tracked native Android config; package com.routecast.app matches. Native and Expo version code 251; unused Play code not verified. Native Gradle release currently references debug signing; EAS managed release credentials must be verified before build.
+- 5cc385b3: account render guard and nullable/invalid date formatting; no entitlement decisions changed.
+- 92fe2f6a: infer concrete typed array backing for browser push key; 3fa8e83e: replace unsupported truck glyph with bus-outline. Shared UI icon substitution affects both platforms; no native iOS changes.
+- Isolated exact push decoder compiled with local TypeScript 5.8.3 (strict, ES2022+DOM) and passed Node 22.16.0 byte regression for AQID-_8 -> 1,2,3,251,255. This is not the project's TypeScript 5.9.2 or complete suite.
+- Full execution blocker: local container git ls-remote fails DNS resolution of github.com; no repository checkout or project dependencies mounted. GitHub connector remains available for source edits. Need existing authorized checkout with frozen dependencies and Node 20.19.x; rerun full tsc/Jest and backend tests. Do not invoke paid CI or EAS. API prefix/QA host and release signing remain unverified. No build or deployment.
