@@ -67,20 +67,26 @@ function idOf(alert: AlertLike): string {
   return String(alert.id || alert.alert_id || alert.properties?.id || '');
 }
 
-/** Same alert regardless of id: event, area, onset and expiry. A different area, onset or
- * expiry gives a different key, so a distinct hazard is never hidden. Empty when there is no
- * event to compare. */
+/** Only merge across IDs when the identity and actual warning content agree. */
 function contentKeyOf(alert: AlertLike): string {
-  const ev = eventName(alert);
-  if (!ev) return '';
-  const p = alert.properties || {};
-  return [
-    ev,
-    norm(alert.areaDesc || p.areaDesc),
-    norm(alert.onset || p.onset || p.effective),
-    norm(p.ends || alert.expires || p.expires),
-    norm(p.senderName),
-  ].join('|');
+  const p: Record<string, any> = alert.properties || {};
+  const identity = [
+    norm(p.event || alert.event),
+    norm(p.areaDesc || alert.areaDesc || alert.areas),
+    norm(p.onset || alert.onset || p.effective || alert.effective),
+    norm(p.ends || alert.ends || p.expires || alert.expires),
+    norm(p.senderName || alert.senderName || p.source || alert.source),
+  ];
+  const description = norm(p.description || alert.description || p.summary || alert.summary);
+  if (!identity.every(Boolean) || !description) return '';
+  const fields = ['headline', 'instruction', 'severity', 'urgency', 'certainty',
+    'status', 'messageType', 'effective', 'expires', 'onset', 'ends'];
+  const structured = ['geometry', 'geocode', 'affectedZones', 'parameters'];
+  return JSON.stringify([
+    ...identity, description,
+    ...fields.map(k => norm(p[k] ?? alert[k])),
+    ...structured.map(k => p[k] ?? alert[k] ?? null),
+  ]);
 }
 
 /**
@@ -95,8 +101,8 @@ export function dedupeAlerts<T extends AlertLike>(alerts: T[] | null | undefined
   for (const alert of alerts) {
     const keys: string[] = [];
     const id = idOf(alert);
-    if (id) keys.push(`id:${id}`);
     const content = contentKeyOf(alert);
+    if (id) keys.push(`id:${id}:${content || JSON.stringify([eventName(alert), norm(alert.properties?.headline || alert.headline), norm(alert.properties && (alert.properties as any).description || alert.description), norm(alert.severity || (alert.properties as any)?.severity)])}`);
     if (content) keys.push(`c:${content}`);
 
     const existing = keys.map((k) => indexByKey.get(k)).find((i) => i !== undefined);
