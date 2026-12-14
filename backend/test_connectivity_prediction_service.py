@@ -1,6 +1,7 @@
 import pytest
 from connectivity_prediction_service import (
     cell_bars_probability,
+    legacy_bar_estimate,
     obstruction_risk,
     CellProbabilityResult,
     StarlinkRiskResult,
@@ -73,26 +74,28 @@ class TestCellBarsProbability:
         assert isinstance(result, CellProbabilityResult)
         assert 0.0 <= result.probability <= 1.0
 
-    @pytest.mark.parametrize("probability,expect_bars", [
-        (0.9, "3+ bars"),
-        (0.7, "2-3 bars"),
-        (0.4, "1-2 bars"),
-        (0.1, "no signal"),
+    @pytest.mark.parametrize("score,expect_bars", [
+        (1.0, "3+ bars"), (0.65, "3+ bars"),
+        (0.649, "2-3 bars"), (0.45, "2-3 bars"),
+        (0.449, "1-2 bars"), (0.22, "1-2 bars"),
+        (0.219, "no signal"), (0.0, "no signal"),
     ])
-    def test_bar_estimate_mapping(self, probability, expect_bars):
-        """Probability range maps to correct bar estimate."""
-        # Create scenario with approximate probability
-        # Using distance to reach desired prob range
-        if probability >= 0.9:
-            distance = 0
-        elif probability >= 0.7:
-            distance = 3
-        elif probability >= 0.4:
-            distance = 8
-        else:
-            distance = 25
+    def test_bar_estimate_mapping(self, score, expect_bars):
+        """Test the actual threshold boundaries directly, not guessed distances."""
+        assert legacy_bar_estimate(score) == expect_bars
+
+    @pytest.mark.parametrize("distance,score,category", [
+        (0, 1.0, "3+ bars"),
+        (3, 0.740, "3+ bars"),
+        (8, 0.576, "2-3 bars"),
+        (25, 0.250, "1-2 bars"),
+        (36, 0.100, "no signal"),
+    ])
+    def test_legacy_model_distance_and_category(self, distance, score, category):
+        """Pin legacy arithmetic only; no claim of measured reception accuracy."""
         result = cell_bars_probability("att", distance, 0)
-        assert result.bar_estimate == expect_bars
+        assert result.probability == pytest.approx(score, abs=0.001)
+        assert result.bar_estimate == category
 
 
 class TestObstructionRisk:
