@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 from services.web_push_service import WebPushService
+from services.alert_dedupe import alert_content_key, stable_fallback_alert_id
 from pymongo.errors import OperationFailure
 
 logger = logging.getLogger(__name__)
@@ -789,14 +790,7 @@ class CriticalRouteAlertWorker:
         if candidate:
             return str(candidate)
 
-        payload = {
-            "event": props.get("event"),
-            "onset": props.get("onset"),
-            "expires": props.get("expires"),
-            "area": props.get("areaDesc"),
-        }
-        raw = json.dumps(payload, sort_keys=True)
-        return hashlib.sha256(raw.encode()).hexdigest()
+        return stable_fallback_alert_id({**props, "geometry": alert.get("geometry")})
 
     def _skip_for_recent(self, monitor_id: str, route_signature: str, route_id: str, alert_id: str, band: str) -> bool:
         now = self.now()
@@ -951,7 +945,13 @@ class CriticalRouteAlertWorker:
         cache: Dict[str, List[Dict[str, Any]]] = {}
         for point in prepared["sample_points"]:
             key = self._point_cache_key(point["lat"], point["lon"])
-            cache[key] = list(self.fetcher(point["lat"], point["lon"]))
+            if key not in cache:
+                try:
+                    response = self.fetcher(point["lat"], point["lon"])
+                    cache[key] = list(response) if response is not None else None
+                except Exception as exc:
+                    logger.warning("[route-alerts] direct fetch failed: %s", type(exc).__name__)
+                    cache[key] = None
         stats["nws_calls"] += len(cache)
 
         result = self._process_monitor_with_cache(prepared, cache)
@@ -1287,22 +1287,8 @@ class CriticalRouteAlertWorker:
         )
 
         monitor_cooldown_active, last_sent_at = self.service.monitor_within_cooldown(monitor_id, self.cooldown_minutes)
-        if monitor_cooldown_active:
-            stats["skipped"] += 1
-            stats["alerts_suppressed_cooldown"] += 1
-            logger.info(
-                "[route-alerts] cooldown_suppressed",
-                extra={
-                    "run_id": run_label,
-                    "monitor_id": monitor_id,
-                    "user_id": user_id,
-                    "push_token_suffix": token_suffix,
-                    "route_id": route_id,
-                    "cooldown_minutes": self.cooldown_minutes,
-                    "last_sent_at": last_sent_at.isoformat() if last_sent_at else None,
-                },
-            )
-            return stats
+        # A monitor-level cooldown is applied per candidate below. It must not
+        # prevent an unrelated tornado warning from being evaluated.
 
         per_point_alerts: List[Dict[str, Any]] = []
         last_points_diagnostics: List[Dict[str, Any]] = []
@@ -1375,7 +1361,8 @@ class CriticalRouteAlertWorker:
                         continue
 
                     event = props.get("event", "Unknown")
-                    alert_key = self._alert_key(alert)
+                    content_key = alert_content_key({**props, "geometry": alert.get("geometry")})
+                    alert_key = ("content:" + hashlib.sha256(content_key.encode()).hexdigest()) if content_key else alert_id
 
                     distance = self._distance_to_alert(point, alert)
                     band = self._band_for_distance(distance)
@@ -1408,17 +1395,11 @@ class CriticalRouteAlertWorker:
                         stats["alerts_suppressed_already_sent"] += 1
                         continue
 
-                    if self.service.within_cooldown(monitor_id, event, self.cooldown_minutes):
+                    if event != "Tornado Warning" and (monitor_cooldown_active or self.service.within_cooldown(monitor_id, event, self.cooldown_minutes)):
                         stats["skipped"] += 1
                         stats["alerts_suppressed_cooldown"] += 1
                         continue
 
-                    if event != "Tornado Warning":
-                        if non_tornado_budget <= 0:
-                            stats["skipped"] += 1
-                            stats["skipped_cap"] += 1
-                            continue
-                        non_tornado_budget -= 1
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
                         "[route-alerts] alert_processing_error",
@@ -1581,7 +1562,26 @@ class CriticalRouteAlertWorker:
             }
 
         if eligible_alerts:
-            selected_alerts = sorted(eligible_alerts, key=_eligible_sort_key)
+            # Deduplicate the complete candidate set before consuming the hourly
+            # budget. One alert seen at multiple route points counts only once.
+            # Keep the closest occurrence, then rank distinct hazards by severity.
+            distinct = {}
+            for item in eligible_alerts:
+                key = item["alert_key"]
+                previous = distinct.get(key)
+                if previous is None or _eligible_sort_key(item) < _eligible_sort_key(previous):
+                    distinct[key] = item
+            selected_alerts = []
+            for item in sorted(distinct.values(), key=_eligible_sort_key):
+                if item["event"] != "Tornado Warning":
+                    if non_tornado_budget <= 0:
+                        stats["skipped"] += 1
+                        stats["skipped_cap"] += 1
+                        continue
+                    non_tornado_budget -= 1
+                selected_alerts.append(item)
+            if not selected_alerts:
+                return stats
             summary_payload = _build_summary_payload(selected_alerts)
             delivered = False
             delivery_channel = None
@@ -1959,6 +1959,6 @@ class CriticalRouteAlertWorker:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("[route-alerts] NWS fetch error for %s: %s", key, exc)
                     alerts = None
-                results[key] = list(alerts) if alerts else None
+                results[key] = list(alerts) if alerts is not None else None
 
         return results
