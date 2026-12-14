@@ -1,3 +1,5 @@
+import Wind from '../lib/android/Wind';
+import { Platform } from 'react-native';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView } from 'react-native';
 import axios from 'axios';
@@ -8,7 +10,9 @@ import { API_BASE, buildUrl } from '../lib/apiConfig';
 import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 
-export default function WindShelterScreen() {
+export default Platform.OS === 'android' ? Wind : WindShelterScreen;
+
+function WindShelterScreen() {
   const router = useRouter();
 
   // ── Location (manual search + explicit GPS only) ────────────────────

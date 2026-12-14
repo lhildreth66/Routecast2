@@ -19,6 +19,9 @@
  *  - No Switch component (unreliable on RN Web); uses TouchableOpacity toggle.
  */
 
+import { todayHours, shortLabel } from '../lib/android/sunWind';
+import AndroidGpsText from '../lib/components/AndroidGpsText';
+import { Platform } from 'react-native';
 import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
@@ -54,6 +57,7 @@ interface Appliance {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+const android = Platform.OS === 'android';
 const ACCENT = '#eab308';
 
 const DEFAULT_DOD: Record<BattType, number> = {
@@ -207,6 +211,10 @@ export default function SolarForecastScreen() {
   const [apiError,     setApiError]     = useState('');
   const [showAssumptions, setShowAssumptions] = useState(false);
 
+  React.useEffect(()=>{
+    if (android) { setPeakSunHours(null); setShowResults(false); }
+  },[lat,lon]);
+
   // When battery type changes, reset DoD to its default
   const selectBattType = (bt: BattType) => {
     setBattType(bt);
@@ -246,6 +254,7 @@ export default function SolarForecastScreen() {
   // Peak sun hours: backend value (clamped 1–8); local estimate; or 4.5 default
   const psh = useMemo(() => {
     if (peakSunHours !== null) return peakSunHours;
+    if (android && lat) return todayHours(Number(lat));
     if (lat) return Math.min(8, Math.max(1, localPeakSunHours(parseFloat(lat))));
     return 4.5;
   }, [peakSunHours, lat]);
@@ -269,7 +278,7 @@ export default function SolarForecastScreen() {
       ? Math.ceil((dailyUsageWh * 2) / Math.max(0.01, ahPerBattNum * voltage * dod * INVERTER_EFF))
       : 0;
 
-  const extraWattsNeeded = netWh < 0
+  const extraWattsNeeded = netWh < 0 && psh > 0
     ? Math.ceil(-netWh / (psh * SYSTEM_LOSS))
     : 0;
 
@@ -291,6 +300,14 @@ export default function SolarForecastScreen() {
     if (!lat || !lon) {
       setPeakSunHours(4.5);
       setUsedFallback(true);
+      setCalculating(false);
+      return;
+    }
+
+    if (android) {
+      setPeakSunHours(todayHours(Number(lat)));
+      setUsedFallback(true);
+      setApiError('Clear-sky estimate based on latitude and date. Clouds and site shade can reduce output.');
       setCalculating(false);
       return;
     }
@@ -400,7 +417,7 @@ export default function SolarForecastScreen() {
               <Ionicons name="location" size={13} color={ACCENT} />
               <Text style={styles.locationBadgeText}>{locationLabel}</Text>
             </View>
-          ) : (
+          ) : android && lat ? null : (
             <Text style={styles.hint}>
               {lat ? `Coordinates: ${parseFloat(lat).toFixed(4)}, ${parseFloat(lon).toFixed(4)}` : 'Search a city or tap "Use My Location" for accurate sun hours.'}
             </Text>
@@ -516,8 +533,8 @@ export default function SolarForecastScreen() {
                 {/* Toggle + label */}
                 <View style={styles.appRowLeft}>
                   <Toggle value={a.enabled} onToggle={() => toggleAppliance(a.id)} />
-                  <Text style={[styles.appLabel, !a.enabled && styles.appLabelOff]} numberOfLines={1}>
-                    {a.icon} {a.label}
+                  <Text style={[styles.appLabel, !a.enabled && styles.appLabelOff]} numberOfLines={android ? undefined : 1}>
+                    {a.icon} {android ? shortLabel(a.id,a.label) : a.label}
                   </Text>
                 </View>
                 {/* Editable fields — always rendered so layout doesn't shift */}
@@ -586,6 +603,7 @@ export default function SolarForecastScreen() {
                 <Text style={styles.locContextText}>
                   {locationLabel
                     ? locationLabel
+                    : android ? <AndroidGpsText lat={Number(lat)} lon={Number(lon)}/>
                     : `${parseFloat(lat).toFixed(3)}, ${parseFloat(lon).toFixed(3)}`}
                   {' '}{'\u2014'} {psh.toFixed(1)} peak sun hrs
                   {usedFallback ? ' (estimated)' : ''}
@@ -689,7 +707,9 @@ export default function SolarForecastScreen() {
             {/* Recommendations */}
             <View style={styles.recoCard}>
               <Text style={styles.recoTitle}>{'💡'} Recommendations</Text>
-              {dailyUsageWh > 0 ? (
+              {android && psh === 0 ? (
+                <Text style={styles.recoText}>No modeled solar production for this date. Panel sizing is unavailable.</Text>
+              ) : dailyUsageWh > 0 ? (
                 <>
                   {netWh < 0 && (
                     <View style={styles.recoRow}>
@@ -752,12 +772,12 @@ export default function SolarForecastScreen() {
               <View style={styles.assumptionsBox}>
                 <Text style={styles.assumptionsText}>
                   {'• '}<Text style={{ fontWeight: '700' }}>Peak sun hours ({psh.toFixed(1)} hrs):</Text>
-                  {usedFallback || !lat
+                  {android && !lat ? ' Default assumption without a selected location.' : usedFallback || !lat
                     ? ' Estimated from latitude and day-of-year using solar geometry.'
                     : " Fetched from backend solar service for your location + today's date."}
                 </Text>
                 <Text style={styles.assumptionsText}>
-                  {'• '}<Text style={{ fontWeight: '700' }}>System losses ({(SYSTEM_LOSS * 100).toFixed(0)}%):</Text>
+                  {'• '}<Text style={{ fontWeight: '700' }}>System losses ({((android ? 1-SYSTEM_LOSS : SYSTEM_LOSS) * 100).toFixed(0)}%):</Text>
                   {' '}Wiring resistance, MPPT efficiency, temperature derating, dust, and soiling.
                 </Text>
                 <Text style={styles.assumptionsText}>

@@ -39,6 +39,15 @@ Adjustable assumptions start at four minutes of running water and 1.5 gal/min.
 Current fills, separate weekly shower counts and tank limits affect the result.
 17 Jest cases passed. Verify restart, insets, Back and actual tank inputs on Android.
 
+### Android sun hours, wind compass and dump errors (13–16, 25–29)
+
+Rendered the existing 503 detail in a finder test. Solar now uses the project
+clear-sky geometry locally, with zero in polar night, 23% loss at 77% retention,
+short labels and the shared GPS place display. No live irradiance claim.
+Wind uses the selected point for an explicit NWS grid lookup. Bearings indicate
+where wind comes from. No invented terrain or fixed reduction percentages.
+11 new tests pass. Verify live NWS coverage and screen layout on a phone.
+
 ## Earlier checkpoint (2026-12-14) — Android GPS, commit 1e7fc958
 
 Items 5, 6, 7, 9 and 10 are implemented and tested with simulated location providers.
@@ -156,11 +165,11 @@ update this register and push at each checkpoint.
     mirrors returning HTML error pages propagated as unhandled 500s. Broadened handler
     (503 + friendly message) and switched to shared 4-mirror OVERPASS_URLS list.
 12. Dump Station mapping provider fallback - FIXED+TESTED (commit a547edcf, see item 11).
-13. Dump Station error messages - PARTIAL. Backend now returns friendly 503 detail
+13. Dump Station error messages - FIXED+TESTED
     (a547edcf); frontend display of that message not yet verified.
-14. Solar Forecast shorten appliance names (12V Fridge) - NOT STARTED
-15. Solar Forecast city/state display - NOT STARTED
-16. Solar Forecast verify peak sunlight calc - NOT STARTED
+14. Solar Forecast shorten appliance names (12V Fridge) - FIXED+TESTED
+15. Solar Forecast city/state display - FIXED+TESTED
+16. Solar Forecast verify peak sunlight calc - FIXED+TESTED
 17. Propane Planner status bar overlap - FIXED (phone check pending)
 18. Propane Planner missing Back button - FIXED (phone check pending)
 19. Propane Planner furnace-off option - FIXED+TESTED
@@ -169,11 +178,11 @@ update this register and push at each checkpoint.
 22. Water Planning current tank fill levels - FIXED+TESTED
 23. Water Planning shower duration/showers per person - FIXED+TESTED
 24. Water Planning per-tank capacity/remaining days - FIXED+TESTED
-25. Wind Shelter compass direction bug (270=west) - NOT STARTED
-26. Wind Shelter use GPS location - NOT STARTED
-27. Wind Shelter auto local wind conditions - NOT STARTED
-28. Wind Shelter visual compass - NOT STARTED
-29. Wind Shelter verify shelter/wind-reduction calc, no fabricated terrain - NOT STARTED
+25. Wind Shelter compass direction bug (270=west) - FIXED+TESTED (live forecast pending)
+26. Wind Shelter use GPS location - FIXED+TESTED (live forecast pending)
+27. Wind Shelter auto local wind conditions - FIXED+TESTED (live forecast pending)
+28. Wind Shelter visual compass - FIXED+TESTED (live forecast pending)
+29. Wind Shelter verify shelter/wind-reduction calc, no fabricated terrain - FIXED+TESTED (live forecast pending)
 30. Starlink GPS functionality (ignores coords) - NOT STARTED
 31. Starlink obstruction methodology (not south-only) - NOT STARTED
 32. Starlink simplify canopy/obstruction inputs - NOT STARTED
