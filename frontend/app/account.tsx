@@ -302,9 +302,11 @@ export default function AccountScreen() {
   const badge = getSubscriptionBadge();
   const entitlementView = getEntitlementView();
 
-  const formatDate = (dateString?: string) => {
+  const formatDate = (dateString?: string | null) => {
     if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleDateString('en-US', {
+    const date = new Date(dateString);
+    if (!Number.isFinite(date.getTime())) return 'N/A';
+    return date.toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
       day: 'numeric'
@@ -321,7 +323,7 @@ export default function AccountScreen() {
     );
   }
 
-  if (isAuthenticated && !user && profileCheckDone) {
+  if (isAuthenticated && !user) {
     // The profile fetch finished (failed or timed out) without ever giving us
     // a user object. Never trap the user here — Log Out must always work.
     return (
@@ -366,7 +368,7 @@ export default function AccountScreen() {
     );
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !user) {
     return (
       <View style={styles.container}>
         <SafeAreaView style={styles.safeArea}>
