@@ -52,6 +52,8 @@ describe('dedupeAlerts — the same alert shows once (item 62)', () => {
     areaDesc: 'Wake; Durham',
     onset: '2026-12-13T18:00:00-05:00',
     expires: '2026-12-14T06:00:00-05:00',
+    senderName: 'NWS Raleigh NC',
+    description: 'Flooding possible near local rivers.',
   };
 
   it('removes repeats of the same id', () => {
@@ -71,7 +73,7 @@ describe('dedupeAlerts — the same alert shows once (item 62)', () => {
   it('reads identity from alert_id and from properties too', () => {
     const out = dedupeAlerts([
       { event: 'X Warning', alert_id: 'k' },
-      { event: 'Y Warning', properties: { id: 'k' } },
+      { event: 'X Warning', properties: { id: 'k' } },
     ]);
     expect(out).toHaveLength(1);
   });
@@ -92,6 +94,22 @@ describe('dedupeAlerts — the same alert shows once (item 62)', () => {
       { ...base, id: 'b', distance_miles: 12 },
     ]);
     expect(out.map((a) => a.id)).toEqual(['z', 'b']);
+  });
+
+  it('keeps distinct sparse alerts even when their event matches', () => {
+    expect(dedupeAlerts([
+      { id: 'a', event: 'Flood Watch' },
+      { id: 'b', event: 'Flood Watch' },
+    ])).toHaveLength(2);
+  });
+
+  it('retains changed instructions, descriptions and severity', () => {
+    expect(dedupeAlerts([
+      { ...base, id: 'a', severity: 'Moderate' },
+      { ...base, id: 'b', description: 'A different river is flooding', severity: 'Moderate' },
+      { ...base, id: 'c', instruction: 'Evacuate now', severity: 'Moderate' },
+      { ...base, id: 'a', severity: 'Extreme' },
+    ])).toHaveLength(4);
   });
 
   it('keeps alerts that carry no identity at all rather than guessing', () => {
