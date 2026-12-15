@@ -121,7 +121,7 @@ export default function WeighStationsScreen() {
       });
       if (!isCurrent()) return;
       if (android && (!Array.isArray(resp.data?.stations) || !resp.data.stations.every(validStation))) throw new Error('Invalid station response');
-      const list:WeighStation[] = resp.data.stations || [];
+      const list:WeighStation[] = android ? resp.data.stations.map((p: WeighStation) => ({...p, officialSource: undefined})) : (resp.data.stations || []);
       const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
       const results = android ? within(list,+searchRadius).filter(q =>
         !official.some(p => q.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
