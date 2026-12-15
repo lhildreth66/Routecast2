@@ -24,6 +24,7 @@ interface WeighStation {
   status: string;
   bypass_available: boolean;
   phone?: string;
+  officialSource?: 'Caltrans';
 }
 
 const android = Platform.OS === 'android';
@@ -62,7 +63,7 @@ export default function WeighStationsScreen() {
       setError('Select a location and enter a positive whole number of miles.');
       return;
     }
-    const points = californiaStations(+latitude,+longitude,+searchRadius);
+    const points: WeighStation[] = californiaStations(+latitude,+longitude,+searchRadius).map(p=>({...p,officialSource:'Caltrans'}));
     setStations(points);
     setError(points.length ? '' : 'No California inventory points in this radius. Other states are not included.');
   };
@@ -94,10 +95,11 @@ export default function WeighStationsScreen() {
       }, {
         timeout: 65000,
       });
+      if (android && !Array.isArray(resp.data?.stations)) throw new Error('Invalid station response');
       const list:WeighStation[] = resp.data.stations || [];
-      const official = android ? californiaStations(parsedLat,parsedLon,+searchRadius) : [];
+      const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
       const results = android ? within(list,+searchRadius).concat(official.filter(p =>
-        !list.some(q => q.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
+        !within(list,+searchRadius).some(q => q.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
           q.latitude === p.latitude && q.longitude === p.longitude &&
           q.direction === p.direction)
       )).sort((a,b)=>a.distance_miles-b.distance_miles) : list;
@@ -107,7 +109,7 @@ export default function WeighStationsScreen() {
       }
     } catch (err: any) {
       console.error('Weigh stations search error:', err);
-      const official = android ? californiaStations(parsedLat,parsedLon,+searchRadius) : [];
+      const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
       if (official.length) {
         setStations(official);
         setInventory(true);
@@ -282,7 +284,8 @@ export default function WeighStationsScreen() {
 
                   {isExpanded && (
                     <View style={styles.stationDetails}>
-                      {android && !inventory && <Facility place={station} kind="weigh"/>}
+                      {android && !station.officialSource && <Facility place={station} kind="weigh"/>}
+                      {android && station.officialSource && <Text style={styles.infoText}>Source: Caltrans official inventory · December 14, 2026</Text>}
                       <View style={styles.infoBox}>
                         <Ionicons name="information-circle" size={20} color="#3b82f6" />
                         <Text style={styles.infoText}>
