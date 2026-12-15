@@ -542,20 +542,23 @@ export default function RouteScreen() {
   useEffect(() => {
     const routeId = routeData?.id;
     if (!routeId) return;
+    let active = true;
     axios
       .get(routeApiUrl(`route/weather/alerts/${routeId}`))
       .then((res) => {
+        if (Platform.OS === 'android' && !active) return;
         const payload = res.data || {};
         const fetched: HazardAlert[] = payload.alerts ?? payload.hazard_alerts ?? [];
         if (fetched.length > 0) {
           setRouteData((prev) =>
-            prev
+            prev && (Platform.OS !== 'android' || (active && prev.id === routeId))
               ? { ...prev, hazard_alerts: fetched, alerts: fetched, hazard_status: 'ready' } as any
               : prev
           );
         }
       })
       .catch((e) => console.warn('Alerts follow-up failed:', e.message));
+    return () => { active = false; };
   }, [routeData?.id]);
 
   const speakSummary = async () => {
