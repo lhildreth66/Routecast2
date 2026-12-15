@@ -27,6 +27,18 @@ interface WeighStation {
   officialSource?: 'Caltrans';
 }
 
+function validStation(p: unknown): p is WeighStation {
+  if (!p || typeof p !== 'object') return false;
+  const x = p as WeighStation;
+  return typeof x.name === 'string' && x.name.trim().length > 0 &&
+    Number.isFinite(x.latitude) && Math.abs(x.latitude) <= 90 &&
+    Number.isFinite(x.longitude) && Math.abs(x.longitude) <= 180 &&
+    Number.isFinite(x.distance_miles) && x.distance_miles >= 0 &&
+    (x.highway == null || typeof x.highway === 'string') &&
+    (x.direction == null || typeof x.direction === 'string') &&
+    (x.phone == null || typeof x.phone === 'string');
+}
+
 const android = Platform.OS === 'android';
 export default function WeighStationsScreen() {
   const router = useRouter();
@@ -95,7 +107,7 @@ export default function WeighStationsScreen() {
       }, {
         timeout: 65000,
       });
-      if (android && !Array.isArray(resp.data?.stations)) throw new Error('Invalid station response');
+      if (android && (!Array.isArray(resp.data?.stations) || !resp.data.stations.every(validStation))) throw new Error('Invalid station response');
       const list:WeighStation[] = resp.data.stations || [];
       const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
       const results = android ? within(list,+searchRadius).concat(official.filter(p =>
