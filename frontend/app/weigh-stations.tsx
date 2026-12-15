@@ -3,7 +3,7 @@ import DirectoryLinks from '../lib/android/DirectoryLinks';
 import Facility from '../lib/android/Facility';
 import { Platform } from 'react-native';
 import { within, stationName } from '../lib/android/truck';
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
 import axios from 'axios';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -66,8 +66,16 @@ export default function WeighStationsScreen() {
   };
 
   const [inventory,setInventory] = useState(false);
+  const searchSequence = useRef(0);
+  const currentSearch = useRef('');
+  const searchKey = JSON.stringify([latitude, longitude, searchRadius]);
+  currentSearch.current = searchKey;
+  const [resultKey, setResultKey] = useState('');
 
   const checkCalifornia = () => {
+    searchSequence.current++;
+    setLoading(false);
+    setResultKey(searchKey);
     setInventory(true);
     setExpandedStations(new Set());
     setStations([]);
@@ -81,7 +89,11 @@ export default function WeighStationsScreen() {
   };
 
   const searchStations = async () => {
+    const sequence = ++searchSequence.current;
+    const isCurrent = () => !android || (sequence === searchSequence.current && searchKey === currentSearch.current);
     if (android) {
+      setLoading(false);
+      setResultKey(searchKey);
       setInventory(false);
       setStations([]);
       setExpandedStations(new Set());
@@ -107,6 +119,7 @@ export default function WeighStationsScreen() {
       }, {
         timeout: 65000,
       });
+      if (!isCurrent()) return;
       if (android && (!Array.isArray(resp.data?.stations) || !resp.data.stations.every(validStation))) throw new Error('Invalid station response');
       const list:WeighStation[] = resp.data.stations || [];
       const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
@@ -120,6 +133,7 @@ export default function WeighStationsScreen() {
         setError(android ? 'No matching stations returned. Coverage is incomplete.' : 'No weigh stations found in this area. Try increasing the search radius.');
       }
     } catch (err: any) {
+      if (!isCurrent()) return;
       console.error('Weigh stations search error:', err);
       const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
       if (official.length) {
@@ -129,7 +143,7 @@ export default function WeighStationsScreen() {
         setError(err?.response?.data?.detail || 'Failed to find weigh stations. Tap to retry.');
       }
     } finally {
-      setLoading(false);
+      if (!android || sequence === searchSequence.current) setLoading(false);
     }
   };
 
@@ -240,7 +254,7 @@ export default function WeighStationsScreen() {
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
-          {error ? (
+          {error && (!android || resultKey === searchKey) ? (
             <TouchableOpacity style={styles.errorBox} onPress={android && inventory ? checkCalifornia : searchStations}>
               <Ionicons name="alert-circle" size={20} color="#ef4444" />
               <Text style={styles.errorText}>{error}</Text>
@@ -248,7 +262,7 @@ export default function WeighStationsScreen() {
           ) : null}
         </View>
 
-        {stations.length > 0 && (
+        {stations.length > 0 && (!android || resultKey === searchKey) && (
           <View style={styles.resultsContainer}>
             <Text style={styles.resultsTitle}>{android && inventory ? 'Caltrans · ' : ''}Found {stations.length} Weigh Station{stations.length !== 1 ? 's' : ''}</Text>
             
