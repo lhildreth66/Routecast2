@@ -110,11 +110,11 @@ export default function WeighStationsScreen() {
       if (android && (!Array.isArray(resp.data?.stations) || !resp.data.stations.every(validStation))) throw new Error('Invalid station response');
       const list:WeighStation[] = resp.data.stations || [];
       const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
-      const results = android ? within(list,+searchRadius).concat(official.filter(p =>
-        !within(list,+searchRadius).some(q => q.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
+      const results = android ? within(list,+searchRadius).filter(q =>
+        !official.some(p => q.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
           q.latitude === p.latitude && q.longitude === p.longitude &&
           q.direction === p.direction)
-      )).sort((a,b)=>a.distance_miles-b.distance_miles) : list;
+      ).concat(official).sort((a,b)=>a.distance_miles-b.distance_miles) : list;
       setStations(results);
       if (results.length === 0) {
         setError(android ? 'No matching stations returned. Coverage is incomplete.' : 'No weigh stations found in this area. Try increasing the search radius.');
