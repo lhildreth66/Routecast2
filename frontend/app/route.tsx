@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Speech from 'expo-speech';
 import { format, parseISO } from 'date-fns';
 import axios from 'axios';
+import { buildUrl } from '../lib/apiConfig';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
@@ -44,6 +45,7 @@ import RecommendedRouteMap from './components/RecommendedRouteMap';
 import RecommendedRouteSection from './components/RecommendedRouteSection';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+const routeApiUrl = (path: string) => Platform.OS === 'android' ? buildUrl(path) : `${API_BASE}/api/${path}`;
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 // Types
@@ -524,7 +526,7 @@ export default function RouteScreen() {
       try {
         const pushToken = await AsyncStorage.getItem('expoPushToken');
         if (!pushToken) return;
-        await axios.post(`${API_BASE}/api/notifications/route-monitor/heartbeat`, {
+        await axios.post(routeApiUrl('notifications/route-monitor/heartbeat'), {
           push_token: pushToken,
         });
       } catch {
@@ -541,7 +543,7 @@ export default function RouteScreen() {
     const routeId = routeData?.id;
     if (!routeId) return;
     axios
-      .get(`${API_BASE}/api/route/weather/alerts/${routeId}`)
+      .get(routeApiUrl(`route/weather/alerts/${routeId}`))
       .then((res) => {
         const payload = res.data || {};
         const fetched: HazardAlert[] = payload.alerts ?? payload.hazard_alerts ?? [];
