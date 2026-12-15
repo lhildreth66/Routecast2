@@ -86,9 +86,9 @@ export default function WeighStationsScreen() {
       setStations([]);
       setExpandedStations(new Set());
     }
-    const parsedLat = parseFloat(latitude);
-    const parsedLon = parseFloat(longitude);
-    if (isNaN(parsedLat) || isNaN(parsedLon)) {
+    const parsedLat = android ? (latitude.trim() ? Number(latitude) : NaN) : parseFloat(latitude);
+    const parsedLon = android ? (longitude.trim() ? Number(longitude) : NaN) : parseFloat(longitude);
+    if (isNaN(parsedLat) || isNaN(parsedLon) || (android && (Math.abs(parsedLat) > 90 || Math.abs(parsedLon) > 180))) {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
@@ -124,7 +124,6 @@ export default function WeighStationsScreen() {
       const official: WeighStation[] = android ? californiaStations(parsedLat,parsedLon,+searchRadius).map(p=>({...p,officialSource:'Caltrans'})) : [];
       if (official.length) {
         setStations(official);
-        setInventory(true);
         setError('Online search unavailable. Showing California offline inventory only. Tap Find Weigh Stations to retry online.');
       } else {
         setError(err?.response?.data?.detail || 'Failed to find weigh stations. Tap to retry.');
