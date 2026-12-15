@@ -140,7 +140,8 @@ export default function WeighStationsScreen() {
         setStations(official);
         setError('Online search unavailable. Showing California offline inventory only. Tap Find Weigh Stations to retry online.');
       } else {
-        setError(err?.response?.data?.detail || 'Failed to find weigh stations. Tap to retry.');
+        const detail = err?.response?.data?.detail;
+        setError((android ? (typeof detail === 'string' ? detail : '') : detail) || 'Failed to find weigh stations. Tap to retry.');
       }
     } finally {
       if (!android || sequence === searchSequence.current) setLoading(false);
@@ -272,7 +273,7 @@ export default function WeighStationsScreen() {
               
               return (
                 <TouchableOpacity
-                  key={android ? station.name+station.latitude+','+station.longitude : index}
+                  key={android ? JSON.stringify([station.name, station.latitude, station.longitude, station.direction, index]) : index}
                   style={[styles.stationCard, { borderLeftColor: statusColor }]}
                   onPress={() => toggleStationExpand(index)}
                   activeOpacity={0.8}
