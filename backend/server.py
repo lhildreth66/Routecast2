@@ -9220,6 +9220,8 @@ class WeighStationResponse(BaseModel):
 @api_router.post("/weigh-stations/search", response_model=WeighStationResponse)
 async def search_weigh_stations(request: WeighStationRequest):
     """Find weigh stations via Google Places Text Search with name filtering."""
+    if not (-90 <= request.latitude <= 90 and -180 <= request.longitude <= 180 and request.radius_miles > 0):
+        raise HTTPException(status_code=422, detail="Valid coordinates and a positive search radius are required")
     if not GOOGLE_PLACES_API_KEY:
         logger.error("GOOGLE_PLACES_API_KEY missing for weigh station search")
         raise HTTPException(status_code=503, detail="Weigh station search unavailable: missing GOOGLE_PLACES_API_KEY")
@@ -9227,8 +9229,9 @@ async def search_weigh_stations(request: WeighStationRequest):
     radius_meters = min(50000.0, float(request.radius_miles * 1609.34))
     name_filters = [
         "weigh station",
-        "weigh-in-motion",
-        "weigh in motion",
+        "commercial vehicle inspection",
+        "truck inspection",
+        "vehicle enforcement facility",
         "dot inspection",
         "port of entry",
     ]
@@ -9283,6 +9286,8 @@ async def search_weigh_stations(request: WeighStationRequest):
             continue
 
         distance_miles = _haversine_meters(request.latitude, request.longitude, lat, lon) * 0.000621371
+        if not (0 <= distance_miles <= request.radius_miles):
+            continue
         phone = place.get("nationalPhoneNumber")
 
         station = WeighStation(
@@ -9301,7 +9306,7 @@ async def search_weigh_stations(request: WeighStationRequest):
         if existing is None or station.distance_miles < existing.distance_miles:
             deduped[key] = station
 
-    stations = sorted(deduped.values(), key=lambda x: x.distance_miles)[:10]
+    stations = sorted(deduped.values(), key=lambda x: x.distance_miles)
     logger.info("Found %d weigh stations within %s miles", len(stations), request.radius_miles)
     return WeighStationResponse(stations=stations)
 
