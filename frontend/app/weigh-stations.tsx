@@ -95,14 +95,26 @@ export default function WeighStationsScreen() {
         timeout: 65000,
       });
       const list:WeighStation[] = resp.data.stations || [];
-      const results = android ? within(list,+searchRadius) : list;
+      const official = android ? californiaStations(parsedLat,parsedLon,+searchRadius) : [];
+      const results = android ? within(list,+searchRadius).concat(official.filter(p =>
+        !list.some(q => q.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
+          q.latitude === p.latitude && q.longitude === p.longitude &&
+          q.direction === p.direction)
+      )).sort((a,b)=>a.distance_miles-b.distance_miles) : list;
       setStations(results);
       if (results.length === 0) {
         setError(android ? 'No matching stations returned. Coverage is incomplete.' : 'No weigh stations found in this area. Try increasing the search radius.');
       }
     } catch (err: any) {
       console.error('Weigh stations search error:', err);
-      setError(err?.response?.data?.detail || 'Failed to find weigh stations. Tap to retry.');
+      const official = android ? californiaStations(parsedLat,parsedLon,+searchRadius) : [];
+      if (official.length) {
+        setStations(official);
+        setInventory(true);
+        setError('Online search unavailable. Showing California offline inventory only. Tap Find Weigh Stations to retry online.');
+      } else {
+        setError(err?.response?.data?.detail || 'Failed to find weigh stations. Tap to retry.');
+      }
     } finally {
       setLoading(false);
     }
@@ -211,7 +223,7 @@ export default function WeighStationsScreen() {
             <DirectoryLinks kind="weigh"/>
           </>}
           <InfoBanner
-            message={android && inventory ? 'This inventory does not confirm station activity or authorize bypass. Follow posted instructions. Standard maps do not provide commercial truck routing.' : android ? 'Partial directory with up to 10 results. The search provider prioritizes locations within 31 miles, even for larger radii. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android && inventory ? 'This inventory does not confirm station activity or authorize bypass. Follow posted instructions. Standard maps do not provide commercial truck routing.' : android ? 'Partial directory: up to 10 Google results plus available California inventory. Google prioritizes locations within 31 miles, even for larger radii. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
