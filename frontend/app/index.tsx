@@ -42,7 +42,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, usePathname, useRootNavigationState } from 'expo-router';
 import axios from 'axios';
-import { heightFt, routeFields, savedKey } from '../lib/android/home';
+import { routeFields, savedKey, needsVehicleHeight, validateVehicleHeight } from '../lib/android/home';
 import * as saved from '../lib/android/home';
 import { buildUrl } from '../lib/apiConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -718,11 +718,14 @@ export default function HomeScreen() {
       setError('Please enter both origin and destination');
       return;
     }
-    const measured = heightFt(feet,inches);
-    if (android && truckerMode && measured === null) {
-      setError('Enter measured height in whole feet and inches below 12. Enter 0 for no extra inches.');
+    // Android: Trucker Mode and RV trips require a valid measured height. Nothing is assumed.
+    const heightNeeded = android && needsVehicleHeight(truckerMode, vehicleType);
+    const heightCheck = heightNeeded ? validateVehicleHeight(feet, inches) : null;
+    if (heightCheck && !heightCheck.ok) {
+      setError(heightCheck.message);
       return;
     }
+    const measured = heightCheck && heightCheck.ok ? heightCheck.ft : null;
     if (!hasUsableOrigin(origin, originIsCurrentLocation, originCoords)) {
       setError('Current location is not available. Try "Use My Current Location" again, or enter a starting address.');
       return;
@@ -743,8 +746,10 @@ export default function HomeScreen() {
         stops: stops,
         vehicle_type: vehicleType,
         trucker_mode: truckerMode,
-        vehicle_height_ft: truckerMode ? (android ? measured : parseFloat(vehicleHeight) || 13.6) : null,
+        vehicle_height_ft: android ? measured : (truckerMode ? parseFloat(vehicleHeight) || 13.6 : null),
       };
+      // Android RV trips ask the server for the bridge check that Trucker Mode already gets.
+      if (android && vehicleType === 'rv') requestData.bridge_height_alerts_enabled = true;
 
       const savedPushToken = await AsyncStorage.getItem('expoPushToken');
       const hasSavedPushToken = !!savedPushToken;
@@ -1518,8 +1523,8 @@ export default function HomeScreen() {
                 />
               </View>
 
-              {/* Vehicle Height Input - shows when Trucker Mode is on */}
-              {truckerMode && (
+              {/* Vehicle Height Input - Trucker Mode, and on Android also RV trips */}
+              {(truckerMode || (android && vehicleType === 'rv')) && (
                 <View style={styles.vehicleHeightContainer}>
                   <View style={styles.vehicleHeightRow}>
                     <Ionicons name="resize-outline" size={20} color="#f59e0b" />
@@ -1541,7 +1546,9 @@ export default function HomeScreen() {
                     />
                     <Text style={styles.vehicleHeightUnit}>feet</Text>
                   </View>}
-                  <Text style={styles.vehicleHeightHint}>Enter total height for bridge clearance alerts</Text>
+                  <Text style={styles.vehicleHeightHint}>{android
+                    ? 'Required. Measured total height including roof units, 6 to 16 ft.'
+                    : 'Enter total height for bridge clearance alerts'}</Text>
                 </View>
               )}
 

@@ -6,6 +6,27 @@ export function heightFt(ft:string, inches:string) {
   return Number(inches)<12 && value>0 && Number.isFinite(value) ? value : null;
 }
 
+export const HEIGHT_LIMITS_FT = { min: 6, max: 16 } as const;
+
+/** Trips that need a measured height for clearance checks (Android). */
+export const needsVehicleHeight = (truckerMode: boolean, vehicleType: string) => truckerMode || vehicleType === 'rv';
+
+/** Validates the measured height. Never substitutes a default: invalid input returns a message instead. */
+export function validateVehicleHeight(ft: string, inches: string):
+  { ok: true; ft: number } | { ok: false; message: string } {
+  if (!ft.trim() && !inches.trim()) {
+    return { ok: false, message: 'Enter your measured vehicle height, including roof air conditioners and antennas.' };
+  }
+  const value = heightFt(ft, inches);
+  if (value === null) {
+    return { ok: false, message: 'Enter height as whole feet plus inches under 12, for example 13 ft 6 in. Enter 0 for no extra inches.' };
+  }
+  if (value < HEIGHT_LIMITS_FT.min || value > HEIGHT_LIMITS_FT.max) {
+    return { ok: false, message: 'Enter a measured height between 6 ft and 16 ft. Loads over 16 ft need permitted oversize routing.' };
+  }
+  return { ok: true, ft: value };
+}
+
 type Route={origin:string;destination:string;stops?:{type:string;location:string}[];created_at:string};
 
 export function routeFields(route:Route) {
