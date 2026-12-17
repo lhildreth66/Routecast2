@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl, Platform } from 'react-native';
 import axios from 'axios';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -11,6 +11,9 @@ import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError, extractResultArray } from './utils/premiumScreenErrors';
 import { useDirections } from '../lib/android/directions';
+import { parseRadius, stationView, outcomeFromResponse, outcomeFromError, SEARCH_TIMEOUT_MS } from '../lib/android/dumpStations';
+
+const android = Platform.OS === 'android';
 
 interface DumpStation {
   name: string;
@@ -51,6 +54,8 @@ export default function DumpStationScreen() {
   const [error, setError] = useState<string>('');
   const [expandedStations, setExpandedStations] = useState(new Set<number>());
   const [entitlementMissing, setEntitlementMissing] = useState(false);
+  // Android: amber note for a real empty result or a list the server may have cut short.
+  const [notice, setNotice] = useState<string>('');
 
 
   const useCurrentLocation = async () => {
@@ -64,6 +69,7 @@ export default function DumpStationScreen() {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
+    if (android) return searchAndroid(parsedLat, parsedLon);
     setLoading(true);
     setStations([]);
     setError('');
@@ -89,6 +95,41 @@ export default function DumpStationScreen() {
       } else {
         setError(classified.message);
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Android: validated radius, 30 s timeout, and outcomes that never read a failure as "none".
+  const searchAndroid = async (lat: number, lon: number) => {
+    const radius = parseRadius(searchRadius);
+    setStations([]);
+    setNotice('');
+    setEntitlementMissing(false);
+    if (!radius.ok) { setError(radius.message); return; }
+    setError('');
+    setLoading(true);
+    try {
+      const resp = await axios.post(buildUrl('dump-stations/search'), {
+        latitude: lat,
+        longitude: lon,
+        radius_miles: radius.miles,
+        subscription_id: accessToken,
+      }, { timeout: SEARCH_TIMEOUT_MS });
+      const outcome = outcomeFromResponse(resp.data, radius.miles);
+      if (outcome.kind === 'results') {
+        setStations(outcome.stations as DumpStation[]);
+        if (outcome.note) setNotice(outcome.note);
+      } else if (outcome.kind === 'no_results') {
+        setNotice(outcome.message);
+      } else {
+        setError(outcome.message);
+      }
+    } catch (err: any) {
+      console.error('Dump station search error:', err);
+      const outcome = outcomeFromError(err);
+      if (outcome.kind === 'entitlement') setEntitlementMissing(true);
+      else if (outcome.kind !== 'results') setError(outcome.message);
     } finally {
       setLoading(false);
     }
@@ -154,6 +195,7 @@ export default function DumpStationScreen() {
               placeholderTextColor="#9ca3af"
             />
           </View>
+          {android && <Text style={styles.radiusHint}>Whole miles, 1 to 150.</Text>}
 
           <TouchableOpacity
             onPress={searchDumpStations}
@@ -190,6 +232,13 @@ export default function DumpStationScreen() {
               <Text style={styles.errorText}>{error}</Text>
             </View>
           ) : null}
+
+          {android && notice ? (
+            <View style={[styles.errorBox, styles.noticeBox]}>
+              <Ionicons name="information-circle" size={20} color="#f59e0b" />
+              <Text style={styles.errorText}>{notice}</Text>
+            </View>
+          ) : null}
         </View>
 
         {/* Results */}
@@ -199,6 +248,8 @@ export default function DumpStationScreen() {
             
             {stations.map((station, index) => {
               const isExpanded = expandedStations.has(index);
+              // Android shows only what the map data supports; iOS keeps its current card.
+              const view = android ? stationView(station as unknown as Record<string, unknown>) : null;
               
               return (
                 <TouchableOpacity
@@ -212,14 +263,14 @@ export default function DumpStationScreen() {
                       <Text style={styles.stationName}>{station.name}</Text>
                       <View style={styles.stationTypeRow}>
                         <View style={styles.stationTypeBadge}>
-                          <Text style={styles.stationTypeBadgeText}>{station.type}</Text>
+                          <Text style={styles.stationTypeBadgeText}>{view ? view.type : station.type}</Text>
                         </View>
-                        {station.is_free && (
+                        {(view ? view.showFreeBadge : station.is_free) && (
                           <View style={styles.freeBadge}>
                             <Text style={styles.freeBadgeText}>FREE</Text>
                           </View>
                         )}
-                        {station.has_potable_water && (
+                        {(view ? view.showWaterBadge : station.has_potable_water) && (
                           <View style={styles.waterBadge}>
                             <Ionicons name="water" size={12} color="#fff" />
                             <Text style={styles.waterBadgeText}>Water</Text>
@@ -242,13 +293,15 @@ export default function DumpStationScreen() {
                     {!station.is_free && (
                       <View style={styles.quickInfoItem}>
                         <Ionicons name="cash" size={16} color="#eab308" />
-                        <Text style={styles.quickInfoText}>{station.cost}</Text>
+                        <Text style={styles.quickInfoText}>{view ? view.cost : station.cost}</Text>
                       </View>
                     )}
-                    <View style={styles.quickInfoItem}>
-                      <Ionicons name="star" size={16} color="#eab308" />
-                      <Text style={styles.quickInfoText}>{station.rating.toFixed(1)}</Text>
-                    </View>
+                    {!view && (
+                      <View style={styles.quickInfoItem}>
+                        <Ionicons name="star" size={16} color="#eab308" />
+                        <Text style={styles.quickInfoText}>{station.rating.toFixed(1)}</Text>
+                      </View>
+                    )}
                   </View>
 
                   {isExpanded && (
@@ -262,17 +315,17 @@ export default function DumpStationScreen() {
 
                       <View style={styles.detailSection}>
                         <Text style={styles.detailLabel}>💰 Cost:</Text>
-                        <Text style={styles.detailValue}>{station.is_free ? 'Free' : station.cost}</Text>
+                        <Text style={styles.detailValue}>{view ? view.cost : station.is_free ? 'Free' : station.cost}</Text>
                       </View>
 
                       <View style={styles.detailSection}>
                         <Text style={styles.detailLabel}>🕐 Hours:</Text>
-                        <Text style={styles.detailValue}>{station.hours}</Text>
+                        <Text style={styles.detailValue}>{view ? view.hours : station.hours}</Text>
                       </View>
 
                       <View style={styles.detailSection}>
                         <Text style={styles.detailLabel}>💧 Potable Water:</Text>
-                        <Text style={styles.detailValue}>{station.has_potable_water ? 'Yes - Fresh water fill available' : 'No'}</Text>
+                        <Text style={styles.detailValue}>{view ? view.water : station.has_potable_water ? 'Yes - Fresh water fill available' : 'No'}</Text>
                       </View>
 
                       {station.address && (
@@ -341,6 +394,8 @@ export default function DumpStationScreen() {
 }
 
 const styles = StyleSheet.create({
+  radiusHint: { color: '#9ca3af', fontSize: 12, marginTop: 4 },
+  noticeBox: { borderLeftColor: '#f59e0b' },
   container: {
     flex: 1,
     backgroundColor: '#18181b',
