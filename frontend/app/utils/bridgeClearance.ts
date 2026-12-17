@@ -61,3 +61,31 @@ export function navigationClearanceWarning(
     confirm: 'I understand, open Google Maps',
   };
 }
+
+// ─── Android: route results clearance banner ─────────────────────────────────
+// Shown on every trip that has a vehicle height or Trucker Mode. Never green: until routes are
+// planned for vehicle height, no result is a confirmation that the route clears the vehicle.
+export function routeClearanceBanner(
+  vehicle: TripVehicle | undefined,
+  alerts: { margin_ft?: unknown }[] | undefined,
+  checkEnabled: boolean | undefined,
+  checkSucceeded: boolean | undefined,
+): { tone: 'danger' | 'warning'; title: string; detail: string } | null {
+  const h = vehicle?.height_ft;
+  const hasHeight = typeof h === 'number' && Number.isFinite(h) && h > 0;
+  if (!hasHeight && !vehicle?.trucker_mode) return null;
+  const height = hasHeight ? 'your ' + formatHeight(h as number) + ' vehicle' : 'your vehicle';
+  if (hasClearanceConflict(alerts)) {
+    return { tone: 'danger', title: 'Low bridge on this route',
+      detail: 'A clearance lower than ' + height + ' is on the route RouteCast checked. Do not follow this route. Details are in the Bridges tab.' };
+  }
+  const list = alerts || [];
+  const reason = !hasHeight
+    ? 'No vehicle height was sent, so no clearance check was possible.'
+    : checkEnabled !== true || checkSucceeded !== true
+      ? 'The bridge check did not complete for this trip.'
+      : list.length
+        ? 'Clearances found near this route are listed in the Bridges tab. This route was not planned for ' + height + '.'
+        : 'No low-clearance records were found, but map records can be incomplete and this route was not planned for ' + height + '.';
+  return { tone: 'warning', title: 'Clearance Not Verified', detail: reason + ' Watch for posted clearances.' };
+}

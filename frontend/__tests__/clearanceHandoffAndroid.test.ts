@@ -40,3 +40,40 @@ describe('Google Maps handoff clearance warning (Android)', () => {
     expect(hasClearanceConflict(undefined)).toBe(false);
   });
 });
+
+import { routeClearanceBanner } from '../app/utils/bridgeClearance';
+
+describe('route results clearance banner (Android)', () => {
+  const car = { height_ft: null, trucker_mode: false, vehicle_type: 'car' };
+
+  test('ordinary car trip without height or Trucker Mode: no banner', () => {
+    expect(routeClearanceBanner(car, [], false, false)).toBeNull();
+    expect(routeClearanceBanner(undefined, [], undefined, undefined)).toBeNull();
+  });
+
+  test.each([
+    ['current production backend (fields missing)', [], undefined, undefined, /did not complete/],
+    ['check failed', [], true, false, /did not complete/],
+    ['check ran, nothing returned', [], true, true, /map records can be incomplete/],
+    ['check ran, only higher clearances nearby', [{ margin_ft: 3 }], true, true, /listed in the Bridges tab/],
+  ])('%s: amber Clearance Not Verified, never clear', (_l, alerts, enabled, ok, reason) => {
+    const b = routeClearanceBanner(truck, alerts as any, enabled as any, ok as any)!;
+    expect(b).toMatchObject({ tone: 'warning', title: 'Clearance Not Verified' });
+    expect(b.detail).toMatch(reason as RegExp);
+    expect(b.detail).toMatch(/Watch for posted clearances/);
+    expect(`${b.title} ${b.detail}`).not.toMatch(/all clear|\bclear route\b|\bsafe\b|verified safe/i);
+  });
+
+  test('a clearance below the vehicle is red and says not to follow the route', () => {
+    const b = routeClearanceBanner(truck, [{ margin_ft: -1.2 }], true, true)!;
+    expect(b).toMatchObject({ tone: 'danger', title: 'Low bridge on this route' });
+    expect(b.detail).toMatch(/lower than your 13 ft 6 in vehicle/);
+    expect(b.detail).toMatch(/Do not follow this route/);
+  });
+
+  test('Trucker Mode without a height says no check was possible', () => {
+    const b = routeClearanceBanner({ height_ft: null, trucker_mode: true, vehicle_type: 'semi' }, [], undefined, undefined)!;
+    expect(b.title).toBe('Clearance Not Verified');
+    expect(b.detail).toMatch(/No vehicle height was sent/);
+  });
+});

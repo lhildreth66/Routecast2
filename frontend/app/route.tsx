@@ -25,7 +25,7 @@ import { buildUrl } from '../lib/apiConfig';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
-import { bridgePanel, navigationClearanceWarning, TripVehicle } from './utils/bridgeClearance';
+import { bridgePanel, navigationClearanceWarning, routeClearanceBanner, TripVehicle } from './utils/bridgeClearance';
 import { dedupeAlerts } from './utils/weatherAlerts';
 import { formatDistanceMiles } from './utils/distanceFormat';
 import {
@@ -868,6 +868,24 @@ export default function RouteScreen() {
         </Modal>
       )}
 
+      {/* Android: clearance banner on every trip with a vehicle height or Trucker Mode. */}
+      {Platform.OS === 'android' && (() => {
+        const banner = routeClearanceBanner(routeData.client_vehicle, routeData.bridge_clearance_alerts,
+          routeData.bridge_alerts_enabled, routeData.bridge_check_succeeded);
+        if (!banner) return null;
+        const danger = banner.tone === 'danger';
+        return (
+          <View accessible accessibilityRole="alert" accessibilityLabel={banner.title + '. ' + banner.detail}
+            style={[styles.clearanceBanner, danger ? styles.clearanceBannerDanger : styles.clearanceBannerWarning]}>
+            <Ionicons name={danger ? 'warning' : 'alert-circle'} size={26} color={danger ? '#fff' : '#1c1917'} />
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={[styles.clearanceBannerTitle, { color: danger ? '#fff' : '#1c1917' }]}>{banner.title}</Text>
+              <Text style={[styles.clearanceBannerText, { color: danger ? '#fee2e2' : '#292524' }]}>{banner.detail}</Text>
+            </View>
+          </View>
+        );
+      })()}
+
       {/* Reroute Warning — iOS only. On Android this is superseded by the Recommended Route
           section above, which covers both the "safer alternate found" and "no safer
           alternate" cases with a route-specific Navigate action; iOS is unchanged. */}
@@ -1416,6 +1434,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
+  clearanceBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginHorizontal: 16,
+    marginTop: 12,
+    borderRadius: 12,
+    padding: 14,
+  },
+  clearanceBannerWarning: { backgroundColor: '#f59e0b' },
+  clearanceBannerDanger: { backgroundColor: '#b91c1c' },
+  clearanceBannerTitle: { fontSize: 16, fontWeight: '800' },
+  clearanceBannerText: { fontSize: 14, marginTop: 4, lineHeight: 19 },
   rerouteWarning: {
     flexDirection: 'row',
     alignItems: 'center',
