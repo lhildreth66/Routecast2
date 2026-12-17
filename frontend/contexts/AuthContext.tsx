@@ -169,6 +169,8 @@ interface User {
   email: string;
   name?: string;
   email_verified: boolean;
+  // Returned by /api/auth/me (UserResponse.created_at); optional for older cached profiles.
+  created_at?: string | null;
   entitlement_state?: 'FREE_TIER' | 'TRIAL_ACTIVE' | 'SUBSCRIPTION_ACTIVE' | 'EXPIRED';
   subscription_status: string;
   subscription_plan: string;

@@ -7,6 +7,34 @@ Status values: FIXED | FIXED+TESTED | TESTED | PARTIAL | PENDING | BLOCKED | NOT
 This file is the canonical register (supersedes the copy in the Copilot
 memory-tool directory, which is stale as of commits 9fb58eca / a547edcf).
 
+## Recovery and release-candidate checkpoint · 2026-12-17
+
+First run with a real checkout and frozen dependencies since Dec 14 (Node 20.19.4 = EAS
+Android pin, Yarn 1.22.22 frozen lockfile, Python 3.11.15).
+- Branch heads verified: repair 0ada3bc (2 doc commits past f5d82cd8; 64 commits past
+  android-v1.0.179 / 59f862e), backend safety 134bdcc (18 [BACKEND] commits off 0cd91b18,
+  not merged), backup 9cb01b5 (pre-repair, = routecast/android-api36-sdk54).
+- TypeScript: 0 errors (was 21). Last error fixed: User type lacked created_at, which
+  /api/auth/me already returns (type-only, no runtime change).
+- Jest: 670/671. Only billingGuards verifySuccessRoute fails; source unchanged since May 2026
+  and identical in production 1.0.179 (billing, out of scope).
+- Backend on repair head: 772/784, same 12 baseline failures. Backend safety branch:
+  820/823 after aligning test_worker_dedupes_and_applies_band_filter with the existing
+  60-minute anti-spam cooldown (prior send moved to 90 min ago, still inside 6 h dedupe).
+  Remaining 3 = Stripe portal tests (billing, out of scope).
+- Production backend (api.routecastweather.com/openapi.json, read 2026-12-17) does NOT
+  include bridge_check_succeeded / bridge_alerts_enabled: none of the backend repairs are
+  deployed. Android 1.0.180 degrades safely: amber "Clearance not confirmed" instead of a
+  false All Clear; real bridge_clearance_alerts still shown. Truck-restriction and dump-station
+  server errors persist until the backend is deployed; Android shows the error, not "no
+  restrictions".
+- Release candidate: 1.0.180 / versionCode 252 via scripts/bump-version.sh. Native android/
+  is identical to android-v1.0.179 and no dependency or lockfile changes: JS-only release,
+  same EAS remote signing path that produced 1.0.179. 252 never committed before; Play
+  Console and EAS credentials not checkable from here (owner to confirm).
+- Owner decision 2026-12-17: nationwide weigh-station coverage (47–49) does NOT block the
+  Play release; stays PARTIAL as post-release work. Android-only scope; iOS later.
+
 ## Release audit · 2026-12-14 · HOLD
 
 - [Android release audit and free source findings](docs/ANDROID_RELEASE_AUDIT_20261214.md)
