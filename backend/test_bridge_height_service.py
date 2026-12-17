@@ -720,3 +720,84 @@ async def test_same_half_foot_bucket_does_not_reuse_shorter_vehicle_result():
     assert low[0]["vehicle_height_ft"] == 13.1
     assert high[0]["vehicle_height_ft"] == 13.49
     assert lookup.await_count == 2
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Ported repair (c82c40f): an incomplete or malformed Overpass answer must never be
+# treated as a successful bridge check. Mirrors are faked; no network is used.
+# ───────────────────────────────────────────────────────────────────────────────
+
+class _FakeResponse:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+
+    def json(self):
+        return self._payload
+
+
+def _fake_client(payloads):
+    """httpx.AsyncClient stand-in that returns one payload per mirror, in order."""
+    calls = []
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, **kwargs):
+            calls.append(url)
+            return _FakeResponse(payloads[len(calls) - 1])
+
+    return _Client, calls
+
+
+_VALID_BRIDGE_PAYLOAD = {"elements": [
+    {"id": 9101, "type": "node", "lat": 36.0, "lon": -78.9},
+    {"id": 9102, "type": "node", "lat": 36.001, "lon": -78.9},
+    {"id": 8101, "type": "way", "nodes": [9101, 9102], "tags": {"maxheight": "3.8", "bridge": "yes"}},
+]}
+_POINTS = [(36.0, -78.9), (36.001, -78.9)]
+
+
+@pytest.mark.asyncio
+async def test_partial_overpass_answer_on_every_mirror_is_not_a_successful_check():
+    partial = {"remark": "runtime error: Query timed out", "elements": []}
+    client, calls = _fake_client([partial, partial])
+    with patch("services.bridge_height_service.httpx.AsyncClient", client):
+        with pytest.raises(OverpassUnavailable):
+            await query_overpass_for_clearances(_POINTS)
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_partial_answer_falls_through_to_a_complete_mirror():
+    partial = {"remark": "runtime error: Query timed out", "elements": []}
+    client, calls = _fake_client([partial, _VALID_BRIDGE_PAYLOAD])
+    with patch("services.bridge_height_service.httpx.AsyncClient", client):
+        elements = await query_overpass_for_clearances(_POINTS)
+    assert len(calls) == 2
+    assert [e["id"] for e in elements] == [9101, 9102, 8101]
+
+
+@pytest.mark.asyncio
+async def test_bridge_way_with_missing_node_geometry_is_rejected():
+    broken = {"elements": [{"id": 8101, "type": "way", "nodes": [9101, 9102], "tags": {"maxheight": "3.8"}}]}
+    client, _ = _fake_client([broken, broken])
+    with patch("services.bridge_height_service.httpx.AsyncClient", client):
+        with pytest.raises(OverpassUnavailable):
+            await query_overpass_for_clearances(_POINTS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("height", [0.0, -1.0, float("nan"), float("inf")])
+async def test_invalid_vehicle_height_is_reported_unchecked(height):
+    with patch("services.bridge_height_service._do_bridge_lookup", new=AsyncMock(return_value=[])) as lookup:
+        alerts, checked = await get_bridge_clearances_for_route_with_status("fake_polyline", height)
+    assert (alerts, checked) == ([], False)
+    lookup.assert_not_called()
