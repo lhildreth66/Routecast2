@@ -16,7 +16,12 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  TextInput,
 } from 'react-native';
+import {
+  Tank, Unit, FurnaceMode, ApplianceMode, NEW_TANK, MAX_TANKS,
+  tanksTotal, furnaceGal, applianceGal, daysRemaining, toLb,
+} from '../../lib/android/propaneCalc';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   calcPropane,
@@ -106,6 +111,33 @@ const BreakdownRow = ({
   );
 };
 
+// ─── Android numeric field and appliance inputs ─────────────────────────────
+const NumField = ({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) => (
+  <View style={s.stepRow}>
+    <Text style={s.stepLabel}>{label}</Text>
+    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} keyboardType="decimal-pad"
+      style={{ minWidth: 90, color: '#f9fafb', backgroundColor: '#1f2937', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, textAlign: 'center', fontSize: 14 }} />
+  </View>
+);
+
+function ApplianceInputs({ label, mode, setMode, estimateLabel, btu, setBtu, hours, setHours }: {
+  label: string; mode: ApplianceMode; setMode: (m: ApplianceMode) => void; estimateLabel: string;
+  btu: string; setBtu: (v: string) => void; hours: string; setHours: (v: string) => void;
+}) {
+  return (
+    <>
+      <ToggleGroup<ApplianceMode> label={label} options={[{ label: estimateLabel, value: 'estimate' }, { label: 'BTU × hours', value: 'burner' }]}
+        value={mode} onChange={setMode} />
+      {mode === 'burner' && (
+        <>
+          <NumField label={`${label.replace(' propane', '')} BTU per hour`} value={btu} onChange={setBtu} />
+          <NumField label={`${label.replace(' propane', '')} burner hours per day`} value={hours} onChange={setHours} />
+        </>
+      )}
+    </>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 const PropaneUsageScreen: React.FC = () => {
   const android = Platform.OS === 'android';
@@ -128,6 +160,22 @@ const PropaneUsageScreen: React.FC = () => {
   const [genHoursPerDay,  setGenHoursPerDay]  = useState(0);
   const [showAssumptions, setShowAssumptions] = useState(false);
 
+  // ── Android: tanks, burner hours and appliance ratings ──
+  const [tanks,        setTanks]        = useState<Tank[]>([{ ...NEW_TANK, capacity: '40', percent: '80' }]);
+  const [furnaceMode,  setFurnaceMode]  = useState<FurnaceMode>('estimate');
+  const [burnerHours,  setBurnerHours]  = useState('');
+  const [heatHours,    setHeatHours]    = useState('');
+  const [dutyPct,      setDutyPct]      = useState('');
+  const [waterMode,    setWaterMode]    = useState<ApplianceMode>('estimate');
+  const [waterBtu,     setWaterBtu]     = useState('');
+  const [waterHours,   setWaterHours]   = useState('');
+  const [stoveMode,    setStoveMode]    = useState<ApplianceMode>('estimate');
+  const [stoveBtu,     setStoveBtu]     = useState('');
+  const [stoveHours,   setStoveHours]   = useState('');
+  const [fridgePMode,  setFridgePMode]  = useState<ApplianceMode>('estimate');
+  const [fridgeBtu,    setFridgeBtu]    = useState('');
+  const [fridgeHours,  setFridgeHours]  = useState('');
+
   // ── Live calculation ──
   const inputs: PropaneInputs = {
     outsideTempF, nights, nightHours, rvLengthFt,
@@ -141,6 +189,27 @@ const PropaneUsageScreen: React.FC = () => {
     tankSizeLb, tankFillPct,
     heat, furnaceBTU, mealsPerDay, fridgeMode, genHoursPerDay,
   ]);
+
+  // ── Android daily figures. Estimate modes reuse the existing model's values. ──
+  const tankSum = tanksTotal(tanks);
+  const bk = result.breakdown;
+  const parts = {
+    furnace: heat ? furnaceGal(furnaceMode, furnaceBTU, { estimateGal: bk.furnaceGalPerNight, burnerHours, hours: heatHours, dutyPct })
+                  : { ok: true as const, gal: 0 },
+    water:   waterHeaterMode === 'electric' ? { ok: true as const, gal: 0 }
+             : applianceGal('Water heater', waterMode, bk.hotWaterGalPerNight, waterBtu, waterHours),
+    stove:   applianceGal('Stove', stoveMode, bk.cookGalPerNight, stoveBtu, stoveHours),
+    fridge:  fridgeMode === 'propane' ? applianceGal('Fridge', fridgePMode, bk.fridgeGalPerNight, fridgeBtu, fridgeHours)
+             : { ok: true as const, gal: 0 },
+    generator: { ok: true as const, gal: bk.genGalPerNight },
+  };
+  const partErrors = Object.values(parts).filter(x => !x.ok).map(x => (x as { error: string }).error);
+  const androidError = !tankSum.ok ? tankSum.error : partErrors[0] || '';
+  const gal = (k: keyof typeof parts) => parts[k].ok ? (parts[k] as { gal: number }).gal : 0;
+  const galPerDay = androidError ? NaN : gal('furnace') + gal('water') + gal('stove') + gal('fridge') + gal('generator');
+  const availableGal = tankSum.ok ? tankSum.availableGal : NaN;
+  const daysLeft = daysRemaining(availableGal, galPerDay);
+  const updateTank = (i: number, patch: Partial<Tank>) => setTanks(ts => ts.map((t, j) => j === i ? { ...t, ...patch } : t));
 
   const nightsColor =
     result.nightsRemaining >= nights       ? '#22c55e' :
@@ -163,7 +232,39 @@ const PropaneUsageScreen: React.FC = () => {
       <Text style={s.h1}>⛽ Propane Planner</Text>
       <Text style={s.subtitle}>How many nights will my propane last?</Text>
 
+      {/* ── HERO RESULT (Android) ── */}
+      {android && (androidError ? (
+        <View style={s.heroCard}>
+          <Text style={[s.heroLabel, { color: '#f87171' }]}>{androidError}</Text>
+          <Text style={s.heroSub}>Results are hidden until this is fixed.</Text>
+        </View>
+      ) : (
+        <View style={s.heroCard}>
+          <Text style={[s.heroNights, { color: daysLeft >= nights ? '#22c55e' : daysLeft >= nights * 0.7 ? '#f59e0b' : '#ef4444' }]}>
+            {isFinite(daysLeft) ? fmt1(daysLeft) : '∞'}
+          </Text>
+          <Text style={s.heroLabel}>days remaining (estimate)</Text>
+          <Text style={s.heroSub}>{fmt2(galPerDay)} gal/day · {fmt1(toLb(galPerDay))} lb/day</Text>
+          <View style={s.heroDivider} />
+          <View style={s.heroRow}>
+            <View style={s.heroStat}>
+              <Text style={s.heroStatVal}>{fmt2(availableGal)}</Text>
+              <Text style={s.heroStatLbl}>available gal</Text>
+            </View>
+            <View style={s.heroStat}>
+              <Text style={s.heroStatVal}>{fmt1(toLb(availableGal))}</Text>
+              <Text style={s.heroStatLbl}>available lb</Text>
+            </View>
+            <View style={s.heroStat}>
+              <Text style={s.heroStatVal}>{fmt2(galPerDay * nights)}</Text>
+              <Text style={s.heroStatLbl}>{nights}-day trip (gal)</Text>
+            </View>
+          </View>
+        </View>
+      ))}
+
       {/* ── HERO RESULT ── */}
+      {!android && <>
       <View style={s.heroCard}>
         <Text style={[s.heroNights, { color: nightsColor }]}>
           {isFinite(result.nightsRemaining) ? fmt1(result.nightsRemaining) : '∞'}
@@ -208,15 +309,32 @@ const PropaneUsageScreen: React.FC = () => {
         </View>
       </View>
 
+      </>}
+
+      {android && !androidError && (
+        <View style={s.card}>
+          <Text style={s.sectionTitle}>📊 Daily use by appliance</Text>
+          <BreakdownRow icon="🔥" label="Furnace"      gal={gal('furnace')}   totalGal={galPerDay} />
+          <BreakdownRow icon="🚿" label="Water heater" gal={gal('water')}     totalGal={galPerDay} />
+          <BreakdownRow icon="🍳" label="Stove"        gal={gal('stove')}     totalGal={galPerDay} />
+          <BreakdownRow icon="❄️"  label="Fridge"       gal={gal('fridge')}    totalGal={galPerDay} />
+          <BreakdownRow icon="⚡"  label="Generator"    gal={gal('generator')} totalGal={galPerDay} />
+          <Text style={s.infoTxt}>
+            If the estimates are 20% off: {fmt2(galPerDay * 0.8)}–{fmt2(galPerDay * 1.2)} gal/day.
+            Values from burner hours you entered are only as accurate as those hours.
+          </Text>
+        </View>
+      )}
+
       {/* ── Breakdown ── */}
-      <View style={s.card}>
+      {!android && <View style={s.card}>
         <Text style={s.sectionTitle}>📊 Breakdown (per night)</Text>
         <BreakdownRow icon="🔥" label="Furnace"    gal={result.breakdown.furnaceGalPerNight}   totalGal={result.totalGalPerNight} />
         <BreakdownRow icon="🚿" label="Showers"    gal={result.breakdown.hotWaterGalPerNight}  totalGal={result.totalGalPerNight} />
         <BreakdownRow icon="🍳" label="Cooking"    gal={result.breakdown.cookGalPerNight}      totalGal={result.totalGalPerNight} />
         <BreakdownRow icon="❄️"  label="Fridge"     gal={result.breakdown.fridgeGalPerNight}    totalGal={result.totalGalPerNight} />
         <BreakdownRow icon="⚡"  label="Generator"  gal={result.breakdown.genGalPerNight}       totalGal={result.totalGalPerNight} />
-      </View>
+      </View>}
 
       {/* ── INPUTS ── */}
 
@@ -261,12 +379,37 @@ const PropaneUsageScreen: React.FC = () => {
           onDec={() => setFurnaceBTU(v => Math.max(10_000, v - 5_000))}
           onInc={() => setFurnaceBTU(v => android ? step(v,5000,10000,100000) : v + 5_000)}
         />}
+        {android && heat && (
+          <>
+            <ToggleGroup<FurnaceMode>
+              label="Furnace use"
+              options={[
+                { label: 'Estimate', value: 'estimate' },
+                { label: 'Burner hours', value: 'burner' },
+                { label: 'Hours × duty', value: 'duty' },
+              ]}
+              value={furnaceMode}
+              onChange={setFurnaceMode}
+            />
+            {furnaceMode === 'burner' && (
+              <NumField label="Burner hours per day" value={burnerHours} onChange={setBurnerHours} />
+            )}
+            {furnaceMode === 'duty' && (
+              <>
+                <NumField label="Heating hours per day" value={heatHours} onChange={setHeatHours} />
+                <NumField label="Duty cycle (% of that time burning)" value={dutyPct} onChange={setDutyPct} />
+              </>
+            )}
+          </>
+        )}
+        {(!android || furnaceMode === 'estimate' || !heat) && (
         <View style={s.infoRow}>
           <Ionicons name="information-circle-outline" size={14} color="#6b7280" />
           <Text style={s.infoTxt}>
-            Calculated duty cycle: {heat ? Math.round(result.effectiveDuty * 100) : 0}% (temp {outsideTempF}°F, length {rvLengthFt} ft)
+            {android ? 'Estimated duty cycle' : 'Calculated duty cycle'}: {heat ? Math.round(result.effectiveDuty * 100) : 0}% (temp {outsideTempF}°F, length {rvLengthFt} ft{android ? `, ${nightHours} heating hrs` : ''})
           </Text>
         </View>
+        )}
       </View>
 
       {/* People & Showers */}
@@ -310,11 +453,53 @@ const PropaneUsageScreen: React.FC = () => {
             </Text>
           </View>
         )}
+        {android && waterHeaterMode !== 'electric' && (
+          <ApplianceInputs label="Water heater propane" mode={waterMode} setMode={setWaterMode} estimateLabel="From showers"
+            btu={waterBtu} setBtu={setWaterBtu} hours={waterHours} setHours={setWaterHours} />
+        )}
       </View>
 
       {/* Tank */}
       <View style={s.card}>
-        <Text style={s.sectionTitle}>🛢️ Propane Tank</Text>
+        <Text style={s.sectionTitle}>🛢️ Propane {android ? 'Tanks' : 'Tank'}</Text>
+        {android && tanks.map((t, i) => (
+          <View key={i} style={{ marginBottom: 12, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: '#1f2937' }}>
+            <View style={s.stepRow}>
+              <Text style={[s.stepLabel, { fontWeight: '600' }]}>Tank {i + 1}</Text>
+              {tanks.length > 1 && (
+                <TouchableOpacity onPress={() => setTanks(ts => ts.filter((_, j) => j !== i))} accessibilityLabel={`Remove tank ${i + 1}`}>
+                  <Text style={{ color: '#f87171' }}>Remove</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <NumField label={`Tank ${i + 1} capacity`} value={t.capacity} onChange={v => updateTank(i, { capacity: v })} />
+            <ToggleGroup<Unit> label="Capacity unit" options={[{ label: 'lb', value: 'lb' }, { label: 'gal', value: 'gal' }]}
+              value={t.capUnit} onChange={v => updateTank(i, { capUnit: v })} />
+            <ToggleGroup<'percent' | 'amount'> label="How full" options={[{ label: 'Fill %', value: 'percent' }, { label: 'Amount on hand', value: 'amount' }]}
+              value={t.mode} onChange={v => updateTank(i, { mode: v })} />
+            {t.mode === 'percent' ? (
+              <NumField label={`Tank ${i + 1} fill level (%)`} value={t.percent} onChange={v => updateTank(i, { percent: v })} />
+            ) : (
+              <>
+                <NumField label={`Tank ${i + 1} propane on hand`} value={t.amount} onChange={v => updateTank(i, { amount: v })} />
+                <ToggleGroup<Unit> label="On-hand unit" options={[{ label: 'lb', value: 'lb' }, { label: 'gal', value: 'gal' }]}
+                  value={t.amountUnit} onChange={v => updateTank(i, { amountUnit: v })} />
+              </>
+            )}
+          </View>
+        ))}
+        {android && tanks.length < MAX_TANKS && (
+          <TouchableOpacity onPress={() => setTanks(ts => [...ts, { ...NEW_TANK }])} accessibilityLabel="Add tank">
+            <Text style={{ color: '#67e8f9', paddingVertical: 8 }}>+ Add tank</Text>
+          </TouchableOpacity>
+        )}
+        {android && tankSum.ok && (
+          <Text style={s.infoTxt}>
+            Available: {fmt2(tankSum.availableGal)} gal ({fmt1(toLb(tankSum.availableGal))} lb) of {fmt2(tankSum.capacityGal)} gal capacity.
+            Fill % is a share of each tank's stated capacity; tank gauges are approximate.
+          </Text>
+        )}
+        {!android && <>
         <Stepper
           label="Tank size (lb)"
           display={`${tankSizeLb} lb  (${fmt2(tankSizeLb / PROPANE_LB_PER_GAL)} gal)`}
@@ -327,6 +512,7 @@ const PropaneUsageScreen: React.FC = () => {
           onDec={() => setTankFillPct(v => Math.max(0, v - 5))}
           onInc={() => setTankFillPct(v => Math.min(100, v + 5))}
         />
+        </>}
       </View>
 
       {/* Appliances */}
@@ -338,6 +524,10 @@ const PropaneUsageScreen: React.FC = () => {
           onDec={() => setMealsPerDay(v => Math.max(0, v - 1))}
           onInc={() => setMealsPerDay(v => Math.min(5, v + 1))}
         />
+        {android && (
+          <ApplianceInputs label="Stove propane" mode={stoveMode} setMode={setStoveMode} estimateLabel="From meals"
+            btu={stoveBtu} setBtu={setStoveBtu} hours={stoveHours} setHours={setStoveHours} />
+        )}
         <ToggleGroup
           label="Fridge runs on"
           options={[
@@ -347,6 +537,10 @@ const PropaneUsageScreen: React.FC = () => {
           value={fridgeMode}
           onChange={v => setFridgeMode(v)}
         />
+        {android && fridgeMode === 'propane' && (
+          <ApplianceInputs label="Fridge propane" mode={fridgePMode} setMode={setFridgePMode} estimateLabel="0.20 gal/day"
+            btu={fridgeBtu} setBtu={setFridgeBtu} hours={fridgeHours} setHours={setFridgeHours} />
+        )}
         <Stepper
           label="Generator (propane) hrs/day"
           display={String(genHoursPerDay)}
@@ -382,6 +576,11 @@ const PropaneUsageScreen: React.FC = () => {
             ['Generator (propane)',        '0.40 gal/hr'],
             ['Water heater (electric)',     '0% propane for showers'],
             ['Water heater (both)',         '50% propane for showers'],
+            ...(android ? [
+              ['Burner-hour inputs',        'BTU/hr × hours ÷ 91,500 = gal'],
+              ['Estimate modes',            'Use the values above'],
+              ['Days remaining',            'Available gal ÷ gal per day'],
+            ] : []),
           ] as [string, string][]).map(([k, v]) => (
             <View key={k} style={s.assumRow}>
               <Text style={s.assumKey}>{k}</Text>
