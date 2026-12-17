@@ -34,6 +34,7 @@ from bridge_database import get_bridge_warnings, get_bridge_warnings_near_route
 # BRIDGE_CHECK_TRUST_SECONDS comment below for why the plain list-only variant is unsafe here).
 from services.bridge_height_service import get_bridge_clearances_for_route_with_status as _get_bridge_clearances
 import services.weather_exposure_service as weather_exposure
+from services.overpass_validation import fetch_validated_overpass
 try:
     from services.auth_service import verify_token as _verify_token, get_user_by_id as _get_user_by_id
 except ImportError:
@@ -7028,32 +7029,15 @@ async def search_dump_stations(request: DumpStationRequest):
           node["sanitary_dump_station"="yes"](around:{radius_meters},{request.latitude},{request.longitude});
           way["amenity"="sanitary_dump_station"](around:{radius_meters},{request.latitude},{request.longitude});
         );
-        out body;
-        >;
-        out skel qt;
+        out center;
         """
         
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            # Try every known Overpass mirror (same OVERPASS_URLS list used elsewhere in this
-            # file) -- a single mirror being down/banned/misconfigured must never surface as a
-            # blanket failure when another mirror can actually answer the query.
-            osm_data = None
-            last_error = None
-            
-            for url in OVERPASS_URLS:
-                try:
-                    osm_response = await client.post(url, data=overpass_query)
-                    osm_response.raise_for_status()
-                    osm_data = osm_response.json()
-                    break  # Success, exit loop
-                except Exception as e:
-                    last_error = e
-                    logger.warning(f"Dump stations - Overpass instance {url} failed: {e}")
-                    continue
-            
-            if osm_data is None:
-                raise last_error or Exception("All Overpass instances failed")
-        
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            osm_data = await fetch_validated_overpass(
+                lambda url: client.post(url, data=overpass_query),
+                OVERPASS_URLS,
+            )
+
         stations = []
         seen_coords = set()
         
@@ -7068,7 +7052,7 @@ async def search_dump_stations(request: DumpStationRequest):
             else:
                 continue
             
-            if not lat or not lon:
+            if lat is None or lon is None:
                 continue
             
             # Avoid duplicates
