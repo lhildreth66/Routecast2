@@ -12,6 +12,7 @@ import {
   Modal,
   TextInput,
   Dimensions,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -24,7 +25,7 @@ import { buildUrl } from '../lib/apiConfig';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
-import { bridgePanel } from './utils/bridgeClearance';
+import { bridgePanel, navigationClearanceWarning, TripVehicle } from './utils/bridgeClearance';
 import { dedupeAlerts } from './utils/weatherAlerts';
 import { formatDistanceMiles } from './utils/distanceFormat';
 import {
@@ -146,6 +147,8 @@ interface BridgeClearanceAlert {
   latitude: number;
   longitude: number;
   warning: string;
+  margin_ft?: number; // clearance minus vehicle height, from the backend
+  warning_level?: string; // 'danger' | 'caution' | 'safe', from the backend
 }
 
 interface RouteData {
@@ -175,6 +178,7 @@ interface RouteData {
   ai_summary: string | null;
   // Smart Weather Rerouting Phase 0/1 (Android Compare Routes feature) — additive/optional.
   route_geometry?: string;
+  client_vehicle?: TripVehicle; // Android: vehicle details sent with this trip (set by the home screen)
   route_alternatives?: RouteGeometryOption[];
   weather_reroute?: WeatherRerouteAssessment | null;
   // Required user-entered stops, in trip order — must never be dropped/replaced by the
@@ -656,6 +660,18 @@ export default function RouteScreen() {
   // different specific road even while honoring the avoid preference, which is why the
   // disclaimer below is shown unconditionally for every non-primary selection, regardless of
   // generation method.
+  // Android: every handoff to Google Maps for a trip with a vehicle height first shows a
+  // clearance warning the driver must acknowledge. Trips without a height open as before.
+  const withClearanceWarning = (go: () => void) => {
+    if (Platform.OS !== 'android' || !routeData) return go();
+    const warning = navigationClearanceWarning(routeData.client_vehicle, routeData.bridge_clearance_alerts);
+    if (!warning) return go();
+    Alert.alert(warning.title, warning.message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: warning.confirm, style: 'destructive', onPress: go },
+    ], { cancelable: true });
+  };
+
   const openInMapsForRoute = (option: RouteOption) => {
     if (!routeData) return;
     if (option.index === 0) {
@@ -856,7 +872,7 @@ export default function RouteScreen() {
           section above, which covers both the "safer alternate found" and "no safer
           alternate" cases with a route-specific Navigate action; iOS is unchanged. */}
       {Platform.OS !== 'android' && routeData.reroute_recommended && (
-        <TouchableOpacity style={styles.rerouteWarning} onPress={openInMaps}>
+        <TouchableOpacity style={styles.rerouteWarning} onPress={() => withClearanceWarning(openInMaps)}>
           <View style={styles.rerouteIcon}>
             <Ionicons name="warning" size={24} color="#fff" />
           </View>
@@ -1167,7 +1183,7 @@ export default function RouteScreen() {
           <View style={styles.directionsTab}>
             <TouchableOpacity
               style={styles.openMapsBtn}
-              onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
+              onPress={() => withClearanceWarning(() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps()))}
             >
               <Ionicons name="navigate" size={20} color="#fff" />
               <Text style={styles.openMapsText}>Open in Maps App</Text>
@@ -1236,7 +1252,7 @@ export default function RouteScreen() {
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.navBtn}
-          onPress={() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())}
+          onPress={() => withClearanceWarning(() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps()))}
         >
           <Ionicons name="navigate" size={24} color="#fff" />
           <Text style={styles.navText}>

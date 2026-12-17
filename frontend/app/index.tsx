@@ -774,6 +774,13 @@ export default function HomeScreen() {
       // was given for routing, so the Current-Location navigation handoff (route.tsx's
       // isCurrentLocationOrigin, added in 976a3af6) needs this literal sentinel, not lat/lng.
       routeData = applyCurrentLocationSentinel(routeData, originIsCurrentLocation);
+      if (android) {
+        // The route screen needs the height this trip was checked for (clearance warnings).
+        routeData = { ...routeData, client_vehicle: {
+          height_ft: typeof requestData.vehicle_height_ft === 'number' ? requestData.vehicle_height_ft : null,
+          trucker_mode: !!truckerMode, vehicle_type: vehicleType,
+        } };
+      }
 
       // Follow-up call: fetch NWS hazard alerts (deferred from the main route call)
       const routeId = routeData?.id;
