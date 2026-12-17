@@ -355,3 +355,49 @@ export async function importLegacy(storage: Storage, userId: string): Promise<Im
   if (!result.unreadable.length) await storage.setItem(CLAIM_KEY, JSON.stringify({ user: userId, done: true }));
   return { ...result, status: 'imported' };
 }
+
+// ─── Vehicle profile (Android) ───────────────────────────────────────────────
+// Vehicle type, Trucker Mode and measured height, saved per account on this device so they
+// survive restarts, screen changes and saved-route selection, and never carry over to a
+// different account. Height is stored exactly as typed; every use validates it again.
+export const VEHICLE_PROFILE_KEY = 'rc_vehicle_profile_v1';
+export const VEHICLE_TYPE_IDS = ['car', 'suv', 'truck', 'semi', 'rv', 'motorcycle', 'trailer'] as const;
+export type VehicleProfile = { vehicle_type: string; trucker_mode: boolean; height_feet: string; height_inches: string };
+export const DEFAULT_VEHICLE_PROFILE: VehicleProfile = { vehicle_type: 'car', trucker_mode: false, height_feet: '', height_inches: '' };
+export const profileKey = (userId: string) => savedKey(VEHICLE_PROFILE_KEY, userId);
+
+const digitsField = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' && Number.isFinite(v) ? String(v).slice(0, max) : '');
+
+export function sanitizeProfile(value: unknown): VehicleProfile {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  return {
+    vehicle_type: (VEHICLE_TYPE_IDS as readonly string[]).includes(v.vehicle_type as string) ? v.vehicle_type as string : 'car',
+    trucker_mode: v.trucker_mode === true,
+    height_feet: digitsField(v.height_feet, 4),
+    height_inches: digitsField(v.height_inches, 6),
+  };
+}
+
+/** Saved profile for this account, or the defaults. An unreadable value is copied aside, not lost. */
+export async function loadVehicleProfile(storage: Storage, userId: string): Promise<{ ok: boolean; profile: VehicleProfile; found: boolean }> {
+  const key = profileKey(userId);
+  const raw = await storage.getItem(key);
+  if (raw == null) return { ok: true, profile: { ...DEFAULT_VEHICLE_PROFILE }, found: false };
+  try {
+    return { ok: true, profile: sanitizeProfile(JSON.parse(raw)), found: true };
+  } catch {
+    await storage.setItem(key + ':unreadable:' + Date.now(), raw);
+    return { ok: false, profile: { ...DEFAULT_VEHICLE_PROFILE }, found: false };
+  }
+}
+
+export async function saveVehicleProfile(storage: Storage, userId: string, profile: VehicleProfile) {
+  await storage.setItem(profileKey(userId), JSON.stringify(sanitizeProfile(profile)));
+}
+
+/** The validated height for a profile that needs one; null when not needed or not valid. */
+export function profileHeightFt(p: VehicleProfile): number | null {
+  if (!needsVehicleHeight(p.trucker_mode, p.vehicle_type)) return null;
+  const r = validateVehicleHeight(p.height_feet, p.height_inches);
+  return r.ok ? r.ft : null;
+}

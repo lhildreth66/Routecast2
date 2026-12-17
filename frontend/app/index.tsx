@@ -208,10 +208,43 @@ export default function HomeScreen() {
     return found;
   };
 
-  // Load push notification settings on mount
+  // Load push notification settings on mount. Android also reloads per account, starting from
+  // off, so one account never sees another account's alert setting.
   useEffect(() => {
+    if (android) setAlertsEnabled(false);
     loadPushSettings();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, android ? account : null]);
+
+  // Android: vehicle settings are saved per account and restored on launch and account change.
+  // Saving starts only after this account's profile has loaded, so defaults never overwrite it.
+  const profileLoadedFor = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!android) return;
+    profileLoadedFor.current = null;
+    setVehicleType('car'); setTruckerMode(false); setFeet(''); setInches('');
+    if (!account) return;
+    let active = true;
+    saved.loadVehicleProfile(AsyncStorage, account).then(({ ok, profile }) => {
+      if (!active) return;
+      setVehicleType(profile.vehicle_type); setTruckerMode(profile.trucker_mode);
+      setFeet(profile.height_feet); setInches(profile.height_inches);
+      profileLoadedFor.current = account;
+      if (!ok) setError('Saved vehicle settings could not be read. A copy was kept on the device.');
+    }).catch(err => {
+      console.log('[vehicle-profile] load failed:', err);
+      if (!active) return;
+      // Defaults are on screen; say so rather than block trips or assume silently.
+      profileLoadedFor.current = account;
+      setError('Saved vehicle settings could not be loaded. Check vehicle type, Trucker Mode and height before planning a trip.');
+    });
+    return () => { active = false; };
+  }, [android ? account : null]);
+  useEffect(() => {
+    if (!android || !account || profileLoadedFor.current !== account) return;
+    saved.saveVehicleProfile(AsyncStorage, account, {
+      vehicle_type: vehicleType, trucker_mode: truckerMode, height_feet: feet, height_inches: inches,
+    }).catch(err => console.log('[vehicle-profile] save failed:', err));
+  }, [android ? account : null, vehicleType, truckerMode, feet, inches]);
 
   const loadPushSettings = async () => {
     if (!isAuthenticated) return;
@@ -716,6 +749,12 @@ export default function HomeScreen() {
   const handleGetWeather = async () => {
     if (!origin.trim() || !destination.trim()) {
       setError('Please enter both origin and destination');
+      return;
+    }
+    // Android: never send a trip with default vehicle settings before this account's saved
+    // profile has loaded (that would silently plan a car trip for a truck or RV).
+    if (android && account && profileLoadedFor.current !== account) {
+      setError('Loading your vehicle settings. Try again in a moment.');
       return;
     }
     // Android: Trucker Mode and RV trips require a valid measured height. Nothing is assumed.
