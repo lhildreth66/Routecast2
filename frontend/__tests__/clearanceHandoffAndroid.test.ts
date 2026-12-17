@@ -17,8 +17,8 @@ describe('Google Maps handoff clearance warning (Android)', () => {
 
   test('a bridge below the vehicle on the checked route leads the warning', () => {
     const w = navigationClearanceWarning(truck, [{ margin_ft: 2.5 }, { margin_ft: -1.2 }])!;
-    expect(w.title).toBe('Low bridge on this route');
-    expect(w.message).toMatch(/lower than your 13 ft 6 in vehicle/);
+    expect(w.title).toBe('Low bridge on or near this route');
+    expect(w.message).toMatch(/lower than your 13 ft 6 in vehicle on or near/);
   });
 
   test('message states Google Maps re-plans, lacks the height, and is unchecked; never says safe', () => {
@@ -66,14 +66,84 @@ describe('route results clearance banner (Android)', () => {
 
   test('a clearance below the vehicle is red and says not to follow the route', () => {
     const b = routeClearanceBanner(truck, [{ margin_ft: -1.2 }], true, true)!;
-    expect(b).toMatchObject({ tone: 'danger', title: 'Low bridge on this route' });
+    expect(b).toMatchObject({ tone: 'danger', title: 'Low bridge on or near this route' });
     expect(b.detail).toMatch(/lower than your 13 ft 6 in vehicle/);
-    expect(b.detail).toMatch(/Do not follow this route/);
+    expect(b.detail).toMatch(/Do not follow this route until you confirm/);
   });
 
   test('Trucker Mode without a height says no check was possible', () => {
     const b = routeClearanceBanner({ height_ft: null, trucker_mode: true, vehicle_type: 'semi' }, [], undefined, undefined)!;
     expect(b.title).toBe('Clearance Not Verified');
     expect(b.detail).toMatch(/No vehicle height was sent/);
+  });
+});
+
+import { classifyBridges, distanceText, severityOf, ON_ROUTE_METERS } from '../app/utils/bridgeClearance';
+
+describe('bridge list presentation (Android)', () => {
+  // polyline6 encoder for fixtures
+  function encode(points: [number, number][]) {
+    let out = '', pl = 0, pn = 0;
+    const enc = (v: number) => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 0x20) { s += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
+    for (const [lat, lon] of points) { const la = Math.round(lat * 1e6), lo = Math.round(lon * 1e6); out += enc(la - pl) + enc(lo - pn); pl = la; pn = lo; }
+    return out;
+  }
+  // A straight north-south route along one street (about 650 m).
+  const route = encode([[36.0, -78.9070], [35.9970, -78.9070], [35.9940, -78.9070]]);
+  const alert = (name: string, lat: number, lon: number, clearance: number, miles: number, extra: object = {}) =>
+    ({ bridge_name: name, latitude: lat, longitude: lon, clearance_ft: clearance, vehicle_height_ft: 13.5, margin_ft: +(clearance - 13.5).toFixed(1), distance_miles: miles, ...extra });
+
+  test('a record on the route line is "on this route"; one 200 m away is only "near"', () => {
+    const rows = classifyBridges([
+      alert('Rail bridge', 35.9969, -78.9070, 12.33, 0.2),
+      alert('Parallel street bridge', 35.9969, -78.9048, 12.0, 0.2),
+    ], route);
+    expect(rows.map(r => [r.name, r.placement])).toEqual([
+      ['Rail bridge', 'on_route'], // both too low for the vehicle: on-route ranks first
+      ['Parallel street bridge', 'near_route'],
+    ]);
+  });
+
+  test('the 30 m threshold is measured to the route line, not to sample points', () => {
+    const justOn = classifyBridges([alert('A', 35.9955, -78.9070 + 25 / (111320 * Math.cos(35.9955 * Math.PI / 180)), 12, 0.3)], route);
+    const justOff = classifyBridges([alert('B', 35.9955, -78.9070 + 40 / (111320 * Math.cos(35.9955 * Math.PI / 180)), 12, 0.3)], route);
+    expect(ON_ROUTE_METERS).toBe(30);
+    expect(justOn[0].placement).toBe('on_route');
+    expect(justOff[0].placement).toBe('near_route');
+  });
+
+  test('nothing is ever labelled avoided; without route geometry every record is "near"', () => {
+    const rows = classifyBridges([alert('Rail bridge', 35.9969, -78.9070, 12.33, 0.2)], undefined);
+    expect(rows[0].placement).toBe('near_route');
+    expect(JSON.stringify(rows)).not.toMatch(/avoid/i);
+  });
+
+  test('sorted most severe first, then on-route before near, then by distance', () => {
+    const rows = classifyBridges([
+      alert('Higher far', 35.9969, -78.9070, 16, 0.5),
+      alert('Tight', 35.9990, -78.9070, 14.0, 0.1),
+      alert('Too low near', 35.9969, -78.9000, 12, 0.05),
+      alert('Too low on route', 35.9960, -78.9070, 12, 0.3),
+      alert('Low', 35.9950, -78.9070, 15.0, 0.4),
+    ], route);
+    expect(rows.map(r => [r.name, r.severity])).toEqual([
+      ['Too low on route', 'too_low'], ['Too low near', 'too_low'], ['Tight', 'tight'], ['Low', 'low'], ['Higher far', 'higher'],
+    ]);
+  });
+
+  test('distances are meaningful on short trips; missing data stays unknown', () => {
+    expect(distanceText(0)).toBe('Within 0.1 mi of the start');
+    expect(distanceText(0.34)).toBe('0.3 mi from the start');
+    expect(distanceText(12.26)).toBe('12.3 mi from the start');
+    expect(distanceText(undefined)).toBe('Distance unknown');
+    const [row] = classifyBridges([{ latitude: 35.9969, longitude: -78.907 }], route);
+    expect(row).toMatchObject({ name: 'Unnamed structure', clearance_ft: null, margin_ft: null, severity: 'unknown' });
+  });
+
+  test('margin is derived when the server omits it; severity bands', () => {
+    const [row] = classifyBridges([{ bridge_name: 'X', clearance_ft: 12.33, vehicle_height_ft: 13.5, latitude: 1, longitude: 1 }], route);
+    expect(row.severity).toBe('too_low');
+    expect([severityOf(-0.1), severityOf(0), severityOf(0.99), severityOf(1), severityOf(1.99), severityOf(2), severityOf(null)])
+      .toEqual(['too_low', 'tight', 'tight', 'low', 'low', 'higher', 'unknown']);
   });
 });

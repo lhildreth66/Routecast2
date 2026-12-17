@@ -25,7 +25,7 @@ import { buildUrl } from '../lib/apiConfig';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
-import { bridgePanel, navigationClearanceWarning, routeClearanceBanner, TripVehicle } from './utils/bridgeClearance';
+import { bridgePanel, navigationClearanceWarning, routeClearanceBanner, TripVehicle, classifyBridges, SEVERITY_TEXT } from './utils/bridgeClearance';
 import { dedupeAlerts } from './utils/weatherAlerts';
 import { formatDistanceMiles } from './utils/distanceFormat';
 import {
@@ -1092,7 +1092,49 @@ export default function RouteScreen() {
             <Text style={styles.sectionTitle}>Bridge Height Hazards</Text>
             <Text style={styles.sectionSubtitle}>Low clearances that may affect your vehicle</Text>
             
-            {bridgeDisplayState === 'has_alerts' ? (
+            {bridgeDisplayState === 'has_alerts' && Platform.OS === 'android' ? (
+              <>
+                <Text style={styles.bridgeListNote}>
+                  From OpenStreetMap clearance records. "On this route" means the record lies on the route line.
+                  "Near this route" means it was found nearby and may or may not be on the route.
+                </Text>
+                {classifyBridges(bridgeAlerts as unknown as Record<string, unknown>[], routeData.route_geometry).map((row, index) => {
+                  const red = row.severity === 'too_low';
+                  const amber = row.severity === 'tight' || row.severity === 'low' || row.severity === 'unknown';
+                  const color = red ? '#ef4444' : amber ? '#f59e0b' : '#94a3b8';
+                  return (
+                    <View key={index} style={[styles.bridgeCard, { borderLeftWidth: 4, borderLeftColor: color }]}
+                      accessible accessibilityLabel={`${row.name}. ${SEVERITY_TEXT[row.severity]}. ${row.placement === 'on_route' ? 'On this route' : 'Near this route'}. ${row.distance_text}.`}>
+                      <View style={styles.bridgeHeader}>
+                        <View style={styles.bridgeIconBox}>
+                          <Ionicons name={red ? 'warning' : amber ? 'alert-circle' : 'information-circle'} size={24} color={color} />
+                        </View>
+                        <View style={styles.bridgeInfo}>
+                          <Text style={styles.bridgeName}>{row.name}</Text>
+                          <Text style={styles.bridgeDistance}>
+                            {row.placement === 'on_route' ? 'On this route' : 'Near this route, may not be on it'} · {row.distance_text}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={styles.bridgeClearanceRow}>
+                        <View style={styles.clearanceBox}>
+                          <Text style={styles.clearanceLabel}>CLEARANCE</Text>
+                          <Text style={styles.clearanceValue}>{row.clearance_ft != null ? row.clearance_ft.toFixed(1) + ' ft' : 'Unknown'}</Text>
+                        </View>
+                        <View style={styles.clearanceDivider} />
+                        <View style={styles.clearanceBox}>
+                          <Text style={styles.clearanceLabel}>YOUR HEIGHT</Text>
+                          <Text style={styles.clearanceValue}>{row.vehicle_height_ft != null ? row.vehicle_height_ft.toFixed(1) + ' ft' : 'Unknown'}</Text>
+                        </View>
+                      </View>
+                      <Text style={[styles.bridgeSeverityText, { color }]}>
+                        {SEVERITY_TEXT[row.severity]}{row.margin_ft != null ? ` (${row.margin_ft >= 0 ? '+' : ''}${row.margin_ft.toFixed(1)} ft)` : ''}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </>
+            ) : bridgeDisplayState === 'has_alerts' ? (
               <>
                 {bridgeAlerts.map((alert, index) => (
                   <View key={index} style={styles.bridgeCard}>
@@ -1434,6 +1476,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
+  bridgeListNote: { color: '#94a3b8', fontSize: 13, lineHeight: 18, marginHorizontal: 16, marginBottom: 8 },
+  bridgeSeverityText: { fontSize: 14, fontWeight: '700', marginTop: 10 },
   clearanceBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
