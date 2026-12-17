@@ -164,7 +164,9 @@ def test_worker_dedupes_and_applies_band_filter():
             "monitor_id": monitor["monitor_id"],
             "alert_id": "alert-1",
             "band": "within_5",
-            "sent_at": now,
+            # Outside the 60-minute monitor cooldown, inside the 6-hour per-alert dedupe window,
+            # so this exercises dedupe and band filtering without contradicting the anti-spam cooldown.
+            "sent_at": now - timedelta(minutes=90),
         }
     )
 
