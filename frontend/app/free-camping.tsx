@@ -9,6 +9,7 @@ import * as Location from 'expo-location';
 import { getPosition, requestPermission } from '../lib/deviceLocation';
 import { API_BASE, buildUrl } from '../lib/apiConfig';
 import InfoBanner from '../lib/components/InfoBanner';
+import { useDirections } from '../lib/android/directions';
 
 interface CampingSpot {
   name: string;
@@ -211,9 +212,9 @@ export default function FreeCampingScreen() {
     setExpandedSpots(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (spot: CampingSpot) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${spot.latitude},${spot.longitude}`;
-    Linking.openURL(url);
+    openDirections(spot.latitude, spot.longitude);
   };
 
   const getCellCoverageColor = (coverage: string) => {

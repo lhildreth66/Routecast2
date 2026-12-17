@@ -10,6 +10,7 @@ import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError } from './utils/premiumScreenErrors';
+import { useDirections } from '../lib/android/directions';
 
 interface RVDealership {
   name: string;
@@ -94,9 +95,9 @@ export default function RVDealershipScreen() {
     setExpandedDealerships(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (dealership: RVDealership) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${dealership.latitude},${dealership.longitude}`;
-    Linking.openURL(url);
+    openDirections(dealership.latitude, dealership.longitude);
   };
 
   const callPhone = (phone: string) => {

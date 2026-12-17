@@ -168,3 +168,23 @@ export function classifyBridges(alerts: Record<string, unknown>[] | undefined, r
     (x.row.placement === y.row.placement ? 0 : x.row.placement === 'on_route' ? -1 : 1) || x.miles - y.miles);
   return rows.map(r => r.row);
 }
+
+// ─── Android: directions to a place from facility screens ────────────────────
+// No RouteCast route exists here: Google Maps plans the whole trip. Any saved profile that
+// needs clearance (Trucker Mode or RV) gets the warning, including one whose saved height is
+// missing or invalid. Ordinary profiles open directions as before.
+export function placeDirectionsWarning(profile: { trucker_mode: boolean; vehicle_type: string } | null,
+  heightFt: number | null): { title: string; message: string; confirm: string } | null {
+  if (!profile || !(profile.trucker_mode || profile.vehicle_type === 'rv')) return null;
+  const vehicle = heightFt != null ? 'your ' + formatHeight(heightFt) + ' vehicle' : 'your vehicle';
+  return {
+    title: 'Clearance not verified',
+    message: (heightFt == null
+      ? 'No valid vehicle height is saved. Enter it on the home screen for clearance checks.\n\n' : '') +
+      'Google Maps will plan its own route to this place. It does not receive ' +
+      (heightFt != null ? 'your vehicle height' : 'any vehicle height') +
+      ', and RouteCast has not checked that route for low bridges or other clearance limits for ' + vehicle + '.\n\n' +
+      'Follow posted clearance signs and use routing made for your vehicle.',
+    confirm: 'I understand, open Google Maps',
+  };
+}

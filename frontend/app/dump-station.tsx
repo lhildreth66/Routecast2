@@ -10,6 +10,7 @@ import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError, extractResultArray } from './utils/premiumScreenErrors';
+import { useDirections } from '../lib/android/directions';
 
 interface DumpStation {
   name: string;
@@ -109,9 +110,9 @@ export default function DumpStationScreen() {
     setExpandedStations(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (station: DumpStation) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${station.latitude},${station.longitude}`;
-    Linking.openURL(url);
+    openDirections(station.latitude, station.longitude);
   };
 
   return (

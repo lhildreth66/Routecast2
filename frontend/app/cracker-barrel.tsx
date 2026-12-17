@@ -8,6 +8,7 @@ import { buildUrl } from '../lib/apiConfig';
 import InfoBanner from '../lib/components/InfoBanner';
 import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
+import { useDirections } from '../lib/android/directions';
 
 interface OvernightSpot {
   name: string;
@@ -122,9 +123,9 @@ export default function CrackerBarrelScreen() {
     setRefreshing(false);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (spot: OvernightSpot) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${spot.latitude},${spot.longitude}`;
-    Linking.openURL(url);
+    openDirections(spot.latitude, spot.longitude);
   };
 
   return (
