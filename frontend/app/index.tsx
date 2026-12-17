@@ -43,6 +43,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, usePathname, useRootNavigationState } from 'expo-router';
 import axios from 'axios';
 import { routeFields, savedKey, needsVehicleHeight, validateVehicleHeight } from '../lib/android/home';
+import QuickAccessLabel from '../lib/android/QuickAccessLabel';
 import * as saved from '../lib/android/home';
 import { buildUrl } from '../lib/apiConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1691,7 +1692,7 @@ export default function HomeScreen() {
                     <View style={styles.quickAccessIconCircle}>
                       <Ionicons name="bonfire" size={22} color="#10b981" />
                     </View>
-                    <Text style={styles.quickAccessText} numberOfLines={android ? undefined : 1}>Boondockers</Text>
+                    <QuickAccessLabel style={styles.quickAccessText}>Boondockers</QuickAccessLabel>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.quickAccessBtn}
