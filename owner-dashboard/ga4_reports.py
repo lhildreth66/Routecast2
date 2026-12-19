@@ -10,6 +10,7 @@ PROPERTIES = {
     "hildreth-technology": "GA4_HILDRETH_PROPERTY_ID",
     "patriot-news-us": "GA4_PATRIOT_PROPERTY_ID",
     "tikhooks2": "GA4_TIKHOOKS_PROPERTY_ID",
+    "loopwick": "GA4_LOOPWICK_PROPERTY_ID",
     "cozy-willow-press": "GA4_COZY_WILLOW_PROPERTY_ID",
     "medpolicyref": "GA4_MEDPOLICYREF_PROPERTY_ID",
 }
