@@ -44,6 +44,7 @@ APPS = {
     "endoscopy-nurse-pro": ("Endoscopy Nurse Pro", "Live", "Nursing education"),
     "patriot-news-us": ("Patriot News US", "Live", "Digital publishing"),
     "tikhooks2": ("TikHooks2", "Live", "Creator tools"),
+    "loopwick": ("Loopwick.net", "Live", "Social publishing automation"),
     "simple-background-remover": ("Simple Background Remover", "In testing", "Photo utility"),
     "amazon-kdp": ("Amazon KDP Publishing", "Reporting setup", "Book sales & royalties"),
     "youtube-content": ("YouTube Channel Analytics", "Reporting setup", "Video views & engagement"),
@@ -61,6 +62,7 @@ PRODUCT_TYPES = {
     "medpolicyref": "Website",
     "patriot-news-us": "Website",
     "tikhooks2": "Website",
+    "loopwick": "Website",
     "amazon-kdp": "Publishing",
     "youtube-content": "Video content",
 }
