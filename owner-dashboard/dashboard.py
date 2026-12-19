@@ -26,6 +26,7 @@ import routecast_customers
 import vpn_customers
 import vpn_notifications
 from tikhooks_view import render_tikhooks
+from loopwick_billing import render_loopwick_billing
 from portfolio_view import render_overview, CSS as PORTFOLIO_CSS, remember_route, clear_route
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -408,6 +409,8 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
             body = render_web(selected, web_data, period, web_error) + store_panel
         elif selected == "tikhooks2":
             body = render_tikhooks(web_data) + render_web(selected, web_data, period, web_error)
+        elif selected == "loopwick":
+            body = render_loopwick_billing() + render_web(selected, web_data, period, web_error)
         else:
             body = render_web(selected, web_data, period, web_error) + body
     elif selected not in ("portfolio", "amazon-kdp", "youtube-content"):
