@@ -51,8 +51,11 @@ def city_point(country_code, city, index):
     return 360 + 2 * lon, 170 - 2 * lat, region
 
 
-def realtime_locations():
-    prop = property_id("hildreth-technology")
+def realtime_locations(product="hildreth-technology"):
+    # Only the two authenticated owner-dashboard panels may request realtime maps.
+    if product not in ("hildreth-technology", "loopwick"):
+        return None
+    prop = property_id(product)
     if not prop:
         return None
     with LOCK:

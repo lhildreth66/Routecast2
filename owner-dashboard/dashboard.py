@@ -419,6 +419,14 @@ def render_portfolio(selected="portfolio", web_data=None, period="30", web_error
                 '<p>Approximate active visitor cities over the last 30 minutes.</p>'
                 '<iframe title="Live visitor map" src="/internal/live-visitor-map" '
                 'style="width:100%;height:570px;border:0;display:block;max-width:100%"></iframe></section>') + body
+    elif selected == "loopwick":
+        body = ('<section class="panel"><h2>Loopwick live website visitors</h2>'
+                '<p>Approximate active visitor cities over the last 30 minutes. Updates every minute.</p>'
+                '<p>Data is from Loopwick’s own Google Analytics property. If unavailable, verify the '
+                'property and the dashboard’s Viewer access. Use the website traffic date filters below '
+                'for historical visits.</p>'
+                '<iframe title="Loopwick live visitor map" src="/internal/loopwick-live-visitor-map" '
+                'style="width:100%;height:570px;border:0;display:block;max-width:100%"></iframe></section>') + body
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} | Hildreth Technologies</title>{HEAD}<style>{css}</style></head><body><div class="layout"><aside><div class="brand" style="font-size:20px">Hildreth<br><span>Technologies</span></div><nav>{navigation(selected)}</nav></aside><main><header><div><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p></div></header>{body}<footer>Website product status is not confirmation of a live store listing. All customer metrics require authenticated source data. No sample figures appear in the owner console.</footer></main></div></body></html>""".encode("utf-8")
 
 def handler(key, password):
@@ -431,7 +439,7 @@ def handler(key, password):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
-            frame_policy = "frame-ancestors 'self'" if urlsplit(self.path).path == "/internal/live-visitor-map" else "frame-ancestors 'none'"
+            frame_policy = "frame-ancestors 'self'" if urlsplit(self.path).path in ("/internal/live-visitor-map", "/internal/loopwick-live-visitor-map") else "frame-ancestors 'none'"
             self.send_header("Content-Security-Policy", f"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; frame-src 'self'; {frame_policy}; base-uri 'none'; form-action 'self'")
             self.send_header("X-Content-Type-Options", "nosniff")
             if challenge:
@@ -446,10 +454,13 @@ def handler(key, password):
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected):
                 return self.reply(401, b"Login required", True)
             parsed = urlsplit(self.path)
-            if parsed.path == "/internal/live-visitor-map":
+            if parsed.path in ("/internal/live-visitor-map", "/internal/loopwick-live-visitor-map"):
                 try:
-                    report = realtime_locations()
-                except Exception:
+                    report = (realtime_locations("loopwick") if parsed.path == "/internal/loopwick-live-visitor-map"
+                              else realtime_locations())
+                except Exception as error:
+                    # Record the error class, not credentials, request payloads or visitor information.
+                    print(f"Realtime analytics unavailable: {parsed.path}: {type(error).__name__}", flush=True)
                     report = None
                 params = parse_qs(parsed.query)
                 view = params.get("view", ["auto"])[0]

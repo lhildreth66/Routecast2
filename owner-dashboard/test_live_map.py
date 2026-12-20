@@ -19,6 +19,20 @@ class LiveMapTests(unittest.TestCase):
         return live_map.render_live_map((rows, total, self.time, truncated),
                                         view=view, index=self.index).decode()
 
+    def test_realtime_maps_use_separate_property_cache(self):
+        from time import monotonic
+        existing = ([], 8, self.time, False)
+        loopwick = ([], 0, self.time, False)
+        with patch.object(live_map, "property_id", side_effect=lambda product: {
+                "hildreth-technology": "12345", "loopwick": "67890"}[product]) as prop:
+            with patch.object(live_map, "CACHE", {
+                    "12345": (monotonic(), existing), "67890": (monotonic(), loopwick)}):
+                self.assertEqual(live_map.realtime_locations(), existing)
+                self.assertEqual(live_map.realtime_locations("loopwick"), loopwick)
+                self.assertIsNone(live_map.realtime_locations("other"))
+            self.assertEqual([call.args[0] for call in prop.call_args_list],
+                             ["hildreth-technology", "loopwick"])
+
     def test_florida_marker_uses_city_coordinates_not_country_fill(self):
         x, y, region = live_map.city_point("US", "Okeechobee", self.index)
         self.assertAlmostEqual(x, 198.3404)

@@ -12,7 +12,8 @@ from ga4_reports import property_id
 
 class DashboardTests(unittest.TestCase):
     def test_all_products(self):
-        self.assertEqual(len(dashboard.APPS), 11)
+        self.assertEqual(len(dashboard.APPS), 12)
+        self.assertIn("loopwick", dashboard.APPS)
         for key in dashboard.APPS:
             body = dashboard.render() if key == "routecast" else dashboard.render_portfolio(key)
             self.assertIn(b"Dashboard", body)
@@ -117,6 +118,34 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(property_id("patriot-news-us"), "123456")
         with patch.dict("os.environ", {"GA4_PATRIOT_PROPERTY_ID":"G-INVALID"}):
             self.assertIsNone(property_id("patriot-news-us"))
+
+    def test_loopwick_live_map_is_separate_and_authenticated(self):
+        page = dashboard.render_portfolio("loopwick")
+        self.assertIn(b"Loopwick live website visitors", page)
+        self.assertIn(b'src="/internal/loopwick-live-visitor-map"', page)
+        self.assertNotIn(b'src="/internal/live-visitor-map"', page)
+        self.assertIn(b'src="/internal/live-visitor-map"', dashboard.render_portfolio("hildreth-technology"))
+        password = "test-only-not-production-password"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.handler("", password))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = "http://127.0.0.1:" + str(server.server_port)
+        path = "/internal/loopwick-live-visitor-map"
+        try:
+            with self.assertRaises(HTTPError) as err:
+                urlopen(base + path, timeout=3)
+            self.assertEqual(err.exception.code, 401)
+            auth = "Basic " + base64.b64encode(("owner:" + password).encode()).decode()
+            with patch.object(dashboard, "realtime_locations", return_value=None) as report:
+                with urlopen(Request(base + path, headers={"Authorization": auth}), timeout=3) as res:
+                    self.assertIn(b"temporarily unavailable", res.read())
+                    self.assertIn("frame-ancestors 'self'", res.headers["Content-Security-Policy"])
+                    self.assertEqual(res.headers["Cache-Control"], "no-store")
+                report.assert_called_once_with("loopwick")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
 
     def test_http_auth_and_assets(self):
         password = "test-only-not-production-password"
