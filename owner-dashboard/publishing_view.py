@@ -26,6 +26,7 @@ YOUTUBE_CHANNELS = {
     "routecast": ("RouteCast Weather", "", "YOUTUBE_ROUTECAST"),
     "unfortunately-alive": ("Unfortunately Alive", "@UnfortunatelyAliveStories", "YOUTUBE_UNFORTUNATELY_ALIVE"),
     "travel-nursing": ("Travel Nursing Secrets", "@TravelNursingSecretsRN", "YOUTUBE_TRAVEL_NURSING"),
+    "viral-recipes": ("Viral Bites Daily (Recipes)", "", "YOUTUBE_VIRAL_RECIPES"),
 }
 DEFAULT_CHANNEL = "boparoo"
 INITIAL_VIDEO_ID = "SEXedd-UnO4"
