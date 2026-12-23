@@ -52,7 +52,8 @@ export default function WeighStationsScreen() {
     clearManualLocation, triggerGps, setShowSuggestions,
   } = useLocationSearch('weighStationsLoc');
 
-  const [searchRadius, setSearchRadius] = useState('25');
+  const [searchRadius, setSearchRadius] = useState('5');
+  const [customRadius, setCustomRadius] = useState(false);
   const isCaliforniaSearch = Number(latitude) >= 32 && Number(latitude) <= 42.1 && Number(longitude) >= -124.6 && Number(longitude) <= -114;
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -216,14 +217,39 @@ export default function WeighStationsScreen() {
 
           <View style={styles.inputRow}>
             <Text style={styles.label}>Search Radius (miles)</Text>
-            <TextInput
-              value={searchRadius}
-              onChangeText={setSearchRadius}
-              keyboardType="numeric"
-              style={styles.input}
-              placeholder={android ? 'e.g., 25' : 'e.g., 100'}
-              placeholderTextColor="#9ca3af"
-            />
+            <View style={styles.radiusChoices}>
+              {['5', '10', '25', '50', '100'].map((miles) => (
+                <TouchableOpacity
+                  key={miles}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: !customRadius && searchRadius === miles }}
+                  onPress={() => { setCustomRadius(false); setSearchRadius(miles); }}
+                  style={[styles.radiusChoice, !customRadius && searchRadius === miles && styles.radiusChoiceSelected]}
+                >
+                  <Text style={[styles.radiusChoiceText, !customRadius && searchRadius === miles && styles.radiusChoiceTextSelected]}>{miles} mi</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ selected: customRadius }}
+                onPress={() => { setCustomRadius(true); setSearchRadius(''); }}
+                style={[styles.radiusChoice, customRadius && styles.radiusChoiceSelected]}
+              >
+                <Text style={[styles.radiusChoiceText, customRadius && styles.radiusChoiceTextSelected]}>Custom</Text>
+              </TouchableOpacity>
+            </View>
+            {customRadius && (
+              <TextInput
+                accessibilityLabel="Custom search radius in miles, 1 to 100"
+                value={searchRadius}
+                onChangeText={setSearchRadius}
+                keyboardType="number-pad"
+                style={styles.input}
+                placeholder="Enter 1–100 miles"
+                placeholderTextColor="#9ca3af"
+                maxLength={3}
+              />
+            )}
           </View>
 
           <TouchableOpacity
@@ -447,6 +473,35 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 8,
     fontSize: 15,
+  },
+  radiusChoices: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 10,
+  },
+  radiusChoice: {
+    borderWidth: 1,
+    borderColor: '#52525b',
+    backgroundColor: '#27272a',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minWidth: 64,
+    alignItems: 'center',
+  },
+  radiusChoiceSelected: {
+    borderColor: '#60a5fa',
+    backgroundColor: '#1d4ed8',
+  },
+  radiusChoiceText: {
+    color: '#e4e4e7',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  radiusChoiceTextSelected: {
+    color: '#fff',
+    fontWeight: '700',
   },
   searchButton: {
     backgroundColor: '#3b82f6',
