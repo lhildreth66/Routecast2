@@ -9466,11 +9466,30 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
         out center;
         """
         
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            response = await client.post("https://overpass-api.de/api/interpreter", data=overpass_query)
-            response.raise_for_status()
-            data = response.json()
-        
+        # Overpass mirrors can be overloaded or rate-limited. Do not interpret
+        # provider failure as evidence that roads have no truck restrictions.
+        data = None
+        last_overpass_error = None
+        async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=8.0)) as client:
+            for overpass_url in (
+                "https://overpass.kumi.systems/api/interpreter",
+                "https://overpass.private.coffee/api/interpreter",
+                "https://overpass-api.de/api/interpreter",
+            ):
+                try:
+                    response = await client.post(overpass_url, data={"data": overpass_query})
+                    response.raise_for_status()
+                    candidate = response.json()
+                    if not isinstance(candidate, dict) or not isinstance(candidate.get("elements"), list) or candidate.get("remark"):
+                        raise ValueError("Overpass response missing usable elements or contains an error")
+                    data = candidate
+                    break
+                except (httpx.HTTPError, ValueError) as exc:
+                    last_overpass_error = exc
+                    logger.warning("Truck restriction Overpass provider %s failed: %s", overpass_url, exc)
+        if data is None:
+            raise RuntimeError(f"All Overpass providers unavailable: {last_overpass_error}")
+
         restrictions = []
         
         for element in data.get('elements', []):
