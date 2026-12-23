@@ -1,0 +1,62 @@
+name: RouteCast Android 1.0.180 Play Internal AAB
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eas-android-aab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.4'
+      - name: Check Expo authentication
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Set the EXPO_TOKEN GitHub Actions secret before starting an EAS build."
+            exit 1
+          fi
+      - name: Install EAS CLI
+        run: npm install --global eas-cli@latest
+      - name: Validate release config
+        working-directory: frontend
+        run: |
+          node - <<'NODE'
+          const app = require('./app.json').expo;
+          const eas = require('./eas.json');
+          if (app.android.package !== 'com.routecast.app' || app.version !== '1.0.180' || app.android.versionCode !== 252) {
+            throw new Error('Release identity differs from reviewed Android 1.0.180 / versionCode 252');
+          }
+          if (eas.build.production.developmentClient || eas.build.production.distribution === 'internal') {
+            throw new Error('Production build must be Play Store distributable');
+          }
+          console.log('Verified Android release identity and production build profile.');
+          NODE
+      - name: Build signed Play Store AAB on Expo EAS
+        working-directory: frontend
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CI: '1'
+        run: eas build --platform android --profile production --non-interactive --wait --json > /tmp/eas-android-build.json
+      - name: Report EAS artifact URL
+        if: success()
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const data = JSON.parse(fs.readFileSync('/tmp/eas-android-build.json', 'utf8'));
+          const build = Array.isArray(data) ? data[0] : data;
+          const url = build?.artifacts?.buildUrl;
+          if (!url) throw new Error('EAS did not return an AAB artifact URL');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## RouteCast Play Internal AAB\\n\\n' +
+            'EAS build: ' + (build?.id || 'unknown') + '\\n\\n' +
+            'Download signed AAB: ' + url + '\\n\\n' +
+            'Upload manually to Google Play Console > Testing > Internal testing.\\n');
+          console.log('EAS artifact link added to GitHub job summary.');
+          NODE
