@@ -8601,6 +8601,8 @@ async def search_last_chance_supplies(request: LastChanceRequest):
 async def search_rv_dealerships(request: RVDealershipRequest):
     """Find RV dealerships, service centers, and parts stores near given coordinates using OpenStreetMap data."""
     require_premium(request.subscription_id, CAMPSITE_INDEX)  # Reuse campsite_index feature
+    if not 1 <= request.radius_miles <= 100:
+        raise HTTPException(status_code=422, detail="Search radius must be between 1 and 100 miles")
     
     try:
         # Convert miles to meters for Overpass API
@@ -8616,9 +8618,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
           way["shop"="car"]["car"~"rv|motorhome|caravan"](around:{radius_meters},{request.latitude},{request.longitude});
           way["shop"="caravan"](around:{radius_meters},{request.latitude},{request.longitude});
         );
-        out body;
-        >;
-        out skel qt;
+        out center;
         """
         
         async with httpx.AsyncClient(timeout=45.0) as client:
@@ -8659,13 +8659,13 @@ async def search_rv_dealerships(request: RVDealershipRequest):
             else:
                 continue
             
-            if not lat or not lon:
+            if lat is None or lon is None:
                 continue
             
             # Calculate distance
-            distance_miles = math.sqrt(
-                (lat - request.latitude) ** 2 + (lon - request.longitude) ** 2
-            ) * 69.0
+            distance_miles = _haversine_meters(request.latitude, request.longitude, lat, lon) * 0.000621371
+            if distance_miles > request.radius_miles:
+                continue
             
             tags = element.get("tags", {})
             shop_type = tags.get("shop", "")
@@ -8755,7 +8755,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
                 description = "Full-service RV repair and maintenance. Call ahead for emergency service availability."
             
             # Rating (default)
-            rating = 3.7
+            rating = 0.0  # No verified rating source
             
             dealerships.append(RVDealership(
                 name=name,
@@ -8776,7 +8776,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
         # Sort by distance
         dealerships.sort(key=lambda x: x.distance_miles)
         
-        # Limit to 10 results (only looking within 10 miles anyway)
+        # Limit response size after exact distance filtering
         dealerships = dealerships[:10]
         
         logger.info(f"RV dealership search completed: found {len(dealerships)} dealerships from OSM within {request.radius_miles} miles")
@@ -8786,6 +8786,8 @@ async def search_rv_dealerships(request: RVDealershipRequest):
             is_premium_locked=False,
         )
     
+    except HTTPException:
+        raise
     except httpx.HTTPError as e:
         logger.error(f"Overpass API error for RV dealerships: {e}")
         raise HTTPException(
@@ -8795,7 +8797,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
     except Exception as e:
         logger.error(f"Error searching RV dealerships: {e}")
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="Unable to search for RV dealerships. Please check your internet connection and try again."
         )
 
