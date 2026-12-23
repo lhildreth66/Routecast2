@@ -21,7 +21,7 @@ async def calculate_truck_route(origin, destination, vehicle_height_ft=13.5, *, 
         "origin": f"{origin[0]:.6f},{origin[1]:.6f}",
         "destination": f"{destination[0]:.6f},{destination[1]:.6f}",
         "return": "summary,polyline,actions,instructions",
-        "truck[height]": height_cm,
+        "vehicle[height]": height_cm,
         "routingMode": "fast",
     }
     async with httpx.AsyncClient(timeout=15, transport=transport) as client:
