@@ -9307,7 +9307,7 @@ async def search_weigh_stations(request: WeighStationRequest):
         if existing is None or station.distance_miles < existing.distance_miles:
             deduped[key] = station
 
-    stations = sorted(deduped.values(), key=lambda x: x.distance_miles)[:10]
+    stations = sorted(deduped.values(), key=lambda x: x.distance_miles)[:20]
     logger.info("Returned %d weigh stations inside %s-mile radius (provider coverage may be incomplete)", len(stations), request.radius_miles)
     return WeighStationResponse(stations=stations)
 
