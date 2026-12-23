@@ -11,6 +11,7 @@ import time as _time
 from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from math import radians, sin, cos, sqrt, atan2, ceil
+from services.overpass_validation import validate_overpass_payload
 import os
 
 # ── simple TTL result cache ────────────────────────────────────────────────────
@@ -215,8 +216,8 @@ async def query_overpass_for_clearances(
                 )
 
                 if response.status_code == 200:
-                    data = response.json()
-                    results = data.get("elements", [])
+                    data = validate_overpass_payload(response.json(), geometry="bridge")
+                    results = data["elements"]
                     any_endpoint_succeeded = True
                     break
 
