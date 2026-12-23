@@ -52,7 +52,9 @@ export default function WeighStationsScreen() {
     clearManualLocation, triggerGps, setShowSuggestions,
   } = useLocationSearch('weighStationsLoc');
 
-  const [searchRadius, setSearchRadius] = useState('100');
+  const [searchRadius, setSearchRadius] = useState('25');
+  const selectedRadius = Number(searchRadius);
+  const isCaliforniaSearch = Number(latitude) >= 32 && Number(latitude) <= 42.1 && Number(longitude) >= -124.6 && Number(longitude) <= -114;
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [stations, setStations] = useState<WeighStation[]>([]);
@@ -79,8 +81,8 @@ export default function WeighStationsScreen() {
     setInventory(true);
     setExpandedStations(new Set());
     setStations([]);
-    if (!latitude || !longitude || !/^\d+$/.test(searchRadius) || !Number.isSafeInteger(+searchRadius) || +searchRadius < 1) {
-      setError('Select a location and enter a positive whole number of miles.');
+    if (!latitude || !longitude || !/^\d+$/.test(searchRadius) || !Number.isSafeInteger(+searchRadius) || +searchRadius < 1 || +searchRadius > 100) {
+      setError('Select a location and enter a radius between 1 and 100 miles.');
       return;
     }
     const points: WeighStation[] = californiaStations(+latitude,+longitude,+searchRadius).map(p=>({...p,officialSource:'Caltrans'}));
@@ -104,8 +106,8 @@ export default function WeighStationsScreen() {
       setError('Please enter a location or tap "Use My Location" before searching.');
       return;
     }
-    if (android && (!/^\d+$/.test(searchRadius) || +searchRadius<1 || !Number.isSafeInteger(+searchRadius))) {
-      setError('Enter a positive whole number of miles.');
+    if (android && (!/^\d+$/.test(searchRadius) || +searchRadius<1 || +searchRadius>100 || !Number.isSafeInteger(+searchRadius))) {
+      setError('Enter a search radius between 1 and 100 miles.');
       return;
     }
     setLoading(true);
@@ -240,7 +242,7 @@ export default function WeighStationsScreen() {
             )}
           </TouchableOpacity>
 
-          {android && <>
+          {android && isCaliforniaSearch && <>
             <TouchableOpacity style={styles.searchButton} disabled={loading} onPress={checkCalifornia}>
               <Text style={styles.searchButtonText}>Check California inventory offline</Text>
             </TouchableOpacity>
@@ -251,7 +253,7 @@ export default function WeighStationsScreen() {
             <DirectoryLinks kind="weigh"/>
           </>}
           <InfoBanner
-            message={android && inventory ? 'This inventory does not confirm station activity or authorize bypass. Follow posted instructions. Standard maps do not provide commercial truck routing.' : android ? 'Partial directory: up to 10 Google results plus available California inventory. Google prioritizes locations within 31 miles, even for larger radii. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+            message={android && inventory ? 'This inventory does not confirm station activity or authorize bypass. Follow posted instructions. Standard maps do not provide commercial truck routing.' : android ? 'Partial directory: showing only returned stations within your selected straight-line radius (1–100 miles). Search coverage may be incomplete, especially beyond 31 miles. Live status and bypass eligibility are unknown. Follow posted instructions. Directions use standard maps without truck routing.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
             style={{ marginTop: 12, marginBottom: 8 }}
           />
 
