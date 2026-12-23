@@ -53,7 +53,6 @@ export default function WeighStationsScreen() {
   } = useLocationSearch('weighStationsLoc');
 
   const [searchRadius, setSearchRadius] = useState('25');
-  const selectedRadius = Number(searchRadius);
   const isCaliforniaSearch = Number(latitude) >= 32 && Number(latitude) <= 42.1 && Number(longitude) >= -124.6 && Number(longitude) <= -114;
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
