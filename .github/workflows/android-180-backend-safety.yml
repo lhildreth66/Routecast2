@@ -1,0 +1,28 @@
+name: Android 180 backend safety regression
+
+on:
+  push:
+    branches:
+      - routecast/android-180-backend-integration-review-20261223
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  overpass-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependency only
+        run: python -m pip install pytest
+      - name: Check Python syntax
+        run: python -m py_compile backend/server.py backend/services/overpass_validation.py backend/test_overpass_validation.py
+      - name: Run offline Overpass validation tests
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest -q backend/test_overpass_validation.py
