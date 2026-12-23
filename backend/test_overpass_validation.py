@@ -1,6 +1,18 @@
 """No paid provider calls: regression tests for safety-sensitive JSON validation."""
 import pytest
-from services.overpass_validation import InvalidOverpassPayload, validate_overpass_payload
+import importlib.util
+from pathlib import Path
+
+# Load this standalone validator without importing the services package, whose
+# __init__ imports unrelated production authentication dependencies.
+_spec = importlib.util.spec_from_file_location(
+    "overpass_validation", Path(__file__).parent / "services" / "overpass_validation.py"
+)
+_validator = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_validator)
+InvalidOverpassPayload = _validator.InvalidOverpassPayload
+validate_overpass_payload = _validator.validate_overpass_payload
+fetch_validated_overpass = _validator.fetch_validated_overpass
 
 
 @pytest.mark.parametrize("payload", [
@@ -37,7 +49,6 @@ def test_bridge_requires_all_referenced_nodes():
 
 
 import asyncio
-from services.overpass_validation import fetch_validated_overpass
 
 
 class FakeResponse:
