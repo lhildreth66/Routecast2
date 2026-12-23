@@ -7011,7 +7011,6 @@ async def search_free_camping(request: FreeCampingRequest):
 
 # ==================== Dump Station Finder Endpoint ====================
 
-@api_router.post("/dump-stations/search", response_model=DumpStationResponse)
 async def _routecast_google_places_text(query: str, latitude: float, longitude: float, radius_miles: int) -> List[Dict[str, Any]]:
     """Use the existing server-side Google Places credential for business discovery."""
     if not GOOGLE_PLACES_API_KEY:
@@ -7040,6 +7039,7 @@ async def _routecast_google_places_text(query: str, latitude: float, longitude: 
         raise HTTPException(status_code=503, detail="Google Places search temporarily unavailable") from exc
 
 
+@api_router.post("/dump-stations/search", response_model=DumpStationResponse)
 async def search_dump_stations(request: DumpStationRequest):
 
     require_premium(request.subscription_id, CAMPSITE_INDEX)
