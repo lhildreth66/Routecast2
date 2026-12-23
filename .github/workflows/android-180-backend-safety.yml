@@ -25,4 +25,19 @@ jobs:
       - name: Run offline Overpass validation tests
         env:
           PYTHONPATH: backend
-        run: python -m pytest -q backend/test_overpass_validation.py backend/test_bridge_node_restrictions.py
+        run: |
+          # Load the standalone bridge/Overpass modules without executing the
+          # unrelated services package initializer (auth, email, billing).
+          python - <<'PY'
+          import sys
+          import types
+          import pytest
+          services = types.ModuleType("services")
+          services.__path__ = ["backend/services"]
+          sys.modules["services"] = services
+          raise SystemExit(pytest.main([
+              "-q",
+              "backend/test_overpass_validation.py",
+              "backend/test_bridge_node_restrictions.py",
+          ]))
+          PY
