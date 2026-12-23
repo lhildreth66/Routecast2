@@ -8,8 +8,6 @@ import { API_BASE, buildUrl } from '../lib/apiConfig';
 import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 
-type ConnectivityTab = 'cell' | 'starlink';
-
 export default function ConnectivityScreen() {
   const router = useRouter();
 
@@ -26,17 +24,10 @@ export default function ConnectivityScreen() {
   // Cell inputs
   const [carrier, setCarrier] = useState<'verizon' | 'att' | 'tmobile'>('att');
 
-  // Starlink inputs
-  const [horizonSouth, setHorizonSouth] = useState('20');
-  const [canopyPct, setCanopyPct] = useState('40');
-
   // UI state
-  const [tab, setTab] = useState<ConnectivityTab>('cell');
   const [loading, setLoading] = useState(false);
   const [cellResult, setCellResult] = useState<string | null>(null);
   const [cellResultData, setCellResultData] = useState<any>(null);
-  const [starlinkResult, setStarlinkResult] = useState<string | null>(null);
-  const [starlinkResultData, setStarlinkResultData] = useState<any>(null);
 
 
 
@@ -81,42 +72,6 @@ export default function ConnectivityScreen() {
     }
   };
 
-  const runStarlinkPrediction = async () => {
-    setLoading(true);
-    setStarlinkResult(null);
-    setStarlinkResultData(null);
-    try {
-      const payload = {
-        horizonSouthDeg: parseInt(horizonSouth || '0', 10),
-        canopyPct: parseInt(canopyPct || '0', 10),
-      };
-
-      try {
-        const resp = await axios.post(buildUrl('connectivity/starlink-risk'), payload);
-        const d = resp.data;
-        setStarlinkResultData(d);
-        const reasons = Array.isArray(d.reasons) ? d.reasons.join('; ') : '';
-        setStarlinkResult(`${d.risk_level} risk (score: ${d.obstruction_score}). ${d.explanation}${reasons ? `; ${reasons}` : ''}`);
-      } catch (err: any) {
-        console.error('Starlink prediction error:', err);
-        // Show actual error details for debugging
-        const errorDetail = err?.response?.data?.detail || err?.message || 'Unknown error';
-        setStarlinkResult(`Error: ${errorDetail}`);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getRiskStyle = (risk: string) => {
-    switch (risk?.toLowerCase()) {
-      case 'low': return { borderColor: '#4ade80', backgroundColor: '#14532d' };
-      case 'medium': return { borderColor: '#fbbf24', backgroundColor: '#713f12' };
-      case 'high': return { borderColor: '#f87171', backgroundColor: '#7f1d1d' };
-      default: return { borderColor: '#9ca3af', backgroundColor: '#1f2937' };
-    }
-  };
-
   return (
     <View style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -129,7 +84,7 @@ export default function ConnectivityScreen() {
         <ScrollView style={styles.content}>
           <View style={styles.card}>
             <Text style={styles.title}>Connectivity</Text>
-            <Text style={styles.subtitle}>Predict cellular and Starlink signal quality</Text>
+            <Text style={styles.subtitle}>Check cellular connectivity by carrier</Text>
 
             <LocationSearchBox
               lat={latitude}
@@ -147,23 +102,6 @@ export default function ConnectivityScreen() {
               accentColor="#06b6d4"
             />
 
-            {/* Tab buttons */}
-            <View style={styles.tabRow}>
-            <TouchableOpacity
-              onPress={() => setTab('cell')}
-              style={[styles.tabBtn, tab === 'cell' && styles.tabBtnActive]}
-            >
-              <Text style={[styles.tabText, tab === 'cell' && styles.tabTextActive]}>Cellular</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setTab('starlink')}
-              style={[styles.tabBtn, tab === 'starlink' && styles.tabBtnActive]}
-            >
-              <Text style={[styles.tabText, tab === 'starlink' && styles.tabTextActive]}>Starlink</Text>
-            </TouchableOpacity>
-          </View>
-
-          {tab === 'cell' ? (
             <View style={styles.tabContent}>
               <Text style={styles.helpText}>
                 Select your carrier and use your GPS location to predict signal strength at your campsite.
@@ -208,62 +146,6 @@ export default function ConnectivityScreen() {
                 </View>
               )}
             </View>
-          ) : (
-            <View style={styles.tabContent}>
-              <View style={styles.inputRow}>
-                <Text style={styles.label}>South Horizon Obstruction (°)</Text>
-                <TextInput
-                  value={horizonSouth}
-                  onChangeText={setHorizonSouth}
-                  keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
-                  style={styles.input}
-                  placeholder="e.g., 20"
-                  placeholderTextColor="#9ca3af"
-                />
-              </View>
-
-              <View style={styles.inputRow}>
-                <Text style={styles.label}>Canopy Coverage (%)</Text>
-                <TextInput
-                  value={canopyPct}
-                  onChangeText={setCanopyPct}
-                  keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
-                  style={styles.input}
-                  placeholder="e.g., 40"
-                  placeholderTextColor="#9ca3af"
-                />
-              </View>
-
-              <TouchableOpacity onPress={runStarlinkPrediction} style={styles.cta}>
-                {loading ? <ActivityIndicator color="#1a1a1a" /> : <Text style={styles.ctaText}>Predict Risk</Text>}
-              </TouchableOpacity>
-
-              {starlinkResult && (
-                <View style={styles.resultCard}>
-                  <Text style={styles.resultTitle}>🛰️ Starlink Assessment</Text>
-                  {starlinkResultData && (
-                    <>
-                      <View style={[styles.riskBox, getRiskStyle(starlinkResultData.risk_level)]}>
-                        <Text style={styles.riskLabel}>Risk Level</Text>
-                        <Text style={styles.riskValue}>{starlinkResultData.risk_level.toUpperCase()}</Text>
-                        <Text style={styles.riskScore}>Obstruction Score: {starlinkResultData.obstruction_score}</Text>
-                      </View>
-                      <Text style={styles.resultExplanation}>{starlinkResultData.explanation}</Text>
-                      {starlinkResultData.reasons && starlinkResultData.reasons.length > 0 && (
-                        <View style={styles.reasonsBox}>
-                          <Text style={styles.reasonsTitle}>Factors:</Text>
-                          {starlinkResultData.reasons.map((reason: string, idx: number) => (
-                            <Text key={idx} style={styles.reasonText}>• {reason}</Text>
-                          ))}
-                        </View>
-                      )}
-                    </>
-                  )}
-                  {!starlinkResultData && <Text style={styles.result}>{starlinkResult}</Text>}
-                </View>
-              )}
-            </View>
-          )}
         </View>
       </ScrollView>
       </SafeAreaView>
