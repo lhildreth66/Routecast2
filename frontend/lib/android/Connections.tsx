@@ -32,13 +32,20 @@ function Lookup({cell,lat,lon}:{cell:boolean;lat:string;lon:string}) {
   const report = sky(ratings);
   const carrier = names[index];
   const km = data && cell ? nearest(data,+lat,+lon,carrier) : null;
+  const validLocation = lat.trim() !== '' && lon.trim() !== '' &&
+    Number.isFinite(Number(lat)) && Number.isFinite(Number(lon)) &&
+    Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180;
   async function lookup() {
+    if (!validLocation) {
+      update('Choose a location or tap Use My Location before searching.');
+      return;
+    }
     update('Checking…');
     set(undefined);
     try {
       set(await queryMap(mapQuery(+lat,+lon,cell?'cell':'sky')));
       update('');
-    } catch { update('Map data unavailable. Try again later.'); }
+    } catch { update('OpenStreetMap lookup failed. No coverage conclusion is available. You can still check the carrier or FCC coverage maps below.'); }
   }
   function open(url:string) {
     Linking.openURL(url).catch(()=>Alert.alert('Unable to open map',url));
@@ -47,7 +54,7 @@ function Lookup({cell,lat,lon}:{cell:boolean;lat:string;lon:string}) {
     <View style={s.card}>
       {cell && <Choices labels={names} value={index} choose={pick}/>}
       <Text style={s.note}>Lookup sends this point to OpenStreetMap Overpass. Map records may be incomplete or outdated. © OpenStreetMap contributors</Text>
-      <Button label={cell?'Find mapped cellular sites':'Check nearby trees and buildings'} disabled={!lat || !lon || status==='Checking…'} onPress={lookup}/>
+      <Button label={cell?'Find mapped cellular sites':'Check nearby trees and buildings'} disabled={!validLocation || status==='Checking…'} onPress={lookup}/>
       {!!status && <Text style={s.warning}>{status}</Text>}
       {data && <Text style={s.body}>{cell ? km == null ?
         'No matching '+carrier+' operator record within 10 km. Coverage unknown.' :
