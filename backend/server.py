@@ -36,6 +36,7 @@ from services.bridge_height_service import get_bridge_clearances_for_route_with_
 import services.weather_exposure_service as weather_exposure
 from urllib.parse import quote
 from services.alert_dedupe import alert_content_key, stable_fallback_alert_id
+from services.overpass_validation import fetch_validated_overpass
 try:
     from services.auth_service import verify_token as _verify_token, get_user_by_id as _get_user_by_id
 except ImportError:
@@ -6915,32 +6916,15 @@ async def search_dump_stations(request: DumpStationRequest):
           node["sanitary_dump_station"="yes"](around:{radius_meters},{request.latitude},{request.longitude});
           way["amenity"="sanitary_dump_station"](around:{radius_meters},{request.latitude},{request.longitude});
         );
-        out body;
-        >;
-        out skel qt;
+        out center;
         """
         
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            # Try every known Overpass mirror (same OVERPASS_URLS list used elsewhere in this
-            # file) -- a single mirror being down/banned/misconfigured must never surface as a
-            # blanket failure when another mirror can actually answer the query.
-            osm_data = None
-            last_error = None
-            
-            for url in OVERPASS_URLS:
-                try:
-                    osm_response = await client.post(url, data=overpass_query)
-                    osm_response.raise_for_status()
-                    osm_data = osm_response.json()
-                    break  # Success, exit loop
-                except Exception as e:
-                    last_error = e
-                    logger.warning(f"Dump stations - Overpass instance {url} failed: {e}")
-                    continue
-            
-            if osm_data is None:
-                raise last_error or Exception("All Overpass instances failed")
-        
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            osm_data = await fetch_validated_overpass(
+                lambda url: client.post(url, data=overpass_query),
+                OVERPASS_URLS,
+            )
+
         stations = []
         seen_coords = set()
         
@@ -9365,25 +9349,12 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
         out center;
         """
         
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            # Try every known Overpass mirror before giving up (same OVERPASS_URLS list used
-            # elsewhere in this file) -- a single mirror being down must never surface as a
-            # blanket failure when another mirror can actually answer the query.
-            data = None
-            last_error = None
-            for overpass_url in OVERPASS_URLS:
-                try:
-                    response = await client.post(overpass_url, data=overpass_query)
-                    response.raise_for_status()
-                    data = response.json()
-                    break
-                except Exception as e:
-                    last_error = e
-                    logger.warning(f"Truck restrictions Overpass mirror {overpass_url} failed: {e}")
-                    continue
-            if data is None:
-                raise last_error or Exception("All Overpass mirrors failed")
-        
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            data = await fetch_validated_overpass(
+                lambda url: client.post(url, data=overpass_query),
+                OVERPASS_URLS,
+            )
+
         restrictions = []
         
         for element in data.get('elements', []):
