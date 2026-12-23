@@ -9222,6 +9222,12 @@ async def search_weigh_stations(request: WeighStationRequest):
         logger.error("GOOGLE_PLACES_API_KEY missing for weigh station search")
         raise HTTPException(status_code=503, detail="Weigh station search unavailable: missing GOOGLE_PLACES_API_KEY")
 
+    if not 1 <= request.radius_miles <= 100:
+        raise HTTPException(status_code=422, detail="Search radius must be between 1 and 100 miles")
+
+    # Places Text Search locationBias is NOT a hard geographic filter.
+    # Filter every returned candidate by actual distance below. For searches
+    # beyond 50 km, results are partial because Places limits bias radius.
     radius_meters = min(50000.0, float(request.radius_miles * 1609.34))
     name_filters = [
         "weigh station",
@@ -9281,6 +9287,8 @@ async def search_weigh_stations(request: WeighStationRequest):
             continue
 
         distance_miles = _haversine_meters(request.latitude, request.longitude, lat, lon) * 0.000621371
+        if distance_miles > request.radius_miles:
+            continue
         phone = place.get("nationalPhoneNumber")
 
         station = WeighStation(
@@ -9300,7 +9308,7 @@ async def search_weigh_stations(request: WeighStationRequest):
             deduped[key] = station
 
     stations = sorted(deduped.values(), key=lambda x: x.distance_miles)[:10]
-    logger.info("Found %d weigh stations within %s miles", len(stations), request.radius_miles)
+    logger.info("Returned %d weigh stations inside %s-mile radius (provider coverage may be incomplete)", len(stations), request.radius_miles)
     return WeighStationResponse(stations=stations)
 
 
