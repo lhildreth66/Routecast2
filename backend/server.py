@@ -8721,30 +8721,17 @@ async def search_rv_dealerships(request: RVDealershipRequest):
         out center;
         """
         
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            # Try multiple Overpass API instances
-            overpass_urls = [
-                "https://overpass-api.de/api/interpreter",
-                "https://overpass.kumi.systems/api/interpreter",
-            ]
-            
-            osm_data = None
-            last_error = None
-            
-            for url in overpass_urls:
-                try:
-                    osm_response = await client.post(url, data=overpass_query)
-                    osm_response.raise_for_status()
-                    osm_data = osm_response.json()
-                    break
-                except Exception as e:
-                    last_error = e
-                    logger.warning(f"RV dealerships - Overpass instance {url} failed: {e}")
-                    continue
-            
-            if osm_data is None:
-                raise last_error or Exception("All Overpass instances failed")
-        
+        try:
+            osm_data = await _fetch_overpass_data(overpass_query, "RV dealerships")
+            if not isinstance(osm_data, dict) or not isinstance(osm_data.get("elements"), list) or osm_data.get("remark"):
+                raise ValueError("Invalid or overloaded Overpass response")
+        except (OverpassError, ValueError, httpx.HTTPError) as exc:
+            logger.warning("RV dealership map data unavailable: %s", exc)
+            raise HTTPException(
+                status_code=503,
+                detail="RV dealership mapping data unavailable. Please try again later.",
+            ) from exc
+
         dealerships = []
         seen_keys = set()
         
@@ -8855,7 +8842,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
                 description = "Full-service RV repair and maintenance. Call ahead for emergency service availability."
             
             # Rating (default)
-            rating = 3.7
+            rating = 0.0
             
             dealerships.append(RVDealership(
                 name=name,
