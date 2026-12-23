@@ -9340,6 +9340,8 @@ class TruckRestrictionResponse(BaseModel):
 async def search_truck_restrictions(request: TruckRestrictionRequest):
     """Find roads with truck restrictions using OpenStreetMap."""
     require_premium(request.subscription_id, TRUCK_RESTRICTIONS)
+    if not 1 <= request.radius_miles <= 100:
+        raise HTTPException(status_code=422, detail="Search radius must be between 1 and 100 miles")
     try:
         radius_meters = int(request.radius_miles * 1609.34)
         
@@ -9347,8 +9349,15 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
         overpass_query = f"""
         [out:json][timeout:20];
         (
+          node["maxweight"](around:{radius_meters},{request.latitude},{request.longitude});
           way["maxweight"](around:{radius_meters},{request.latitude},{request.longitude});
+          node["maxheight"](around:{radius_meters},{request.latitude},{request.longitude});
+          node["maxheight:physical"](around:{radius_meters},{request.latitude},{request.longitude});
+          node["maxheight:legal"](around:{radius_meters},{request.latitude},{request.longitude});
+          way["maxheight:physical"](around:{radius_meters},{request.latitude},{request.longitude});
+          way["maxheight:legal"](around:{radius_meters},{request.latitude},{request.longitude});
           way["maxheight"](around:{radius_meters},{request.latitude},{request.longitude});
+          node["maxwidth"](around:{radius_meters},{request.latitude},{request.longitude});
           way["maxwidth"](around:{radius_meters},{request.latitude},{request.longitude});
           way["hgv"="no"](around:{radius_meters},{request.latitude},{request.longitude});
           way["hazmat"="no"](around:{radius_meters},{request.latitude},{request.longitude});
@@ -9366,18 +9375,19 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
         restrictions = []
         
         for element in data.get('elements', []):
-            if element['type'] != 'way':
+            if element.get('type') not in ('way', 'node'):
                 continue
-            
+
             tags = element.get('tags', {})
-            center = element.get('center', {})
-            lat = center.get('lat', 0)
-            lon = center.get('lon', 0)
-            
-            if not lat or not lon:
+            location = element.get('center', {}) if element['type'] == 'way' else element
+            lat = location.get('lat')
+            lon = location.get('lon')
+            if lat is None or lon is None:
                 continue
-            
+
             distance = haversine_miles(request.latitude, request.longitude, lat, lon)
+            if distance > request.radius_miles:
+                continue
             name = tags.get('name', tags.get('ref', 'Unnamed Road'))
             
             # Skip geocoding to avoid rate limit timeouts
@@ -9400,7 +9410,8 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
                 ))
             
             # Check for height restrictions
-            if 'maxheight' in tags:
+            height_value = tags.get('maxheight') or tags.get('maxheight:legal') or tags.get('maxheight:physical')
+            if height_value:
                 restrictions.append(TruckRestriction(
                     name=name,
                     type='height',
@@ -9408,8 +9419,8 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
                     latitude=lat,
                     longitude=lon,
                     restriction='Maximum height limit',
-                    value=tags.get('maxheight'),
-                    details=f"This road has a height restriction of {tags.get('maxheight')}",
+                    value=height_value,
+                    details=f"Mapped height restriction: {height_value}. Confirm posted signs before entering.",
                     city=city,
                     state=state,
                 ))
@@ -9476,7 +9487,10 @@ async def search_truck_restrictions(request: TruckRestrictionRequest):
         restrictions = restrictions[:30]
         
         logger.info(f"Found {len(restrictions)} truck restrictions within {request.radius_miles} miles")
-        return TruckRestrictionResponse(restrictions=restrictions)
+        return TruckRestrictionResponse(
+            restrictions=restrictions,
+            message="Mapped restrictions are incomplete and have not been matched to your planned route. No results does not mean roads are safe.",
+        )
     
     except Exception as e:
         logger.warning(f"Truck restrictions Overpass failed: {e}")
