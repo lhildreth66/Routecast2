@@ -190,6 +190,9 @@ async def query_overpass_for_clearances(
       way["maxheight"]({bbox});
       way["maxheight:physical"]({bbox});
       node["maxheight"]({bbox});
+      node["maxheight:physical"]({bbox});
+      node["maxheight:legal"]({bbox});
+      way["maxheight:legal"]({bbox});
       way["bridge"]["maxheight"]({bbox});
       way["tunnel"]["maxheight"]({bbox});
       way["man_made"="bridge"]["maxheight"]({bbox});
@@ -286,6 +289,34 @@ def extract_bridge_data(elements: List[Dict], route_points: List[Tuple[float, fl
     for elem in elements:
         if elem.get("type") == "node":
             node_coords[elem["id"]] = (elem.get("lat"), elem.get("lon"))
+
+    # Height restrictions can be tagged directly on OSM nodes (e.g. at an
+    # underpass). The previous extractor silently ignored all such elements.
+    for elem in elements:
+        if elem.get("type") != "node":
+            continue
+        tags = elem.get("tags", {})
+        raw_height = (tags.get("maxheight") or tags.get("maxheight:physical")
+                      or tags.get("maxheight:legal"))
+        if not raw_height:
+            continue
+        clearance_m = parse_maxheight(raw_height)
+        if clearance_m is None or clearance_m <= 0:
+            continue
+        lat, lon = elem.get("lat"), elem.get("lon")
+        if lat is None or lon is None:
+            continue
+        if min(haversine_distance(lat, lon, rp[0], rp[1]) for rp in route_points) > 0.1:
+            continue
+        bridges.append(BridgeHeightResult(
+            location_name=tags.get("name") or "Low clearance restriction",
+            latitude=lat, longitude=lon,
+            clearance_meters=clearance_m,
+            clearance_ft=meters_to_feet(clearance_m),
+            osm_id=elem.get("id"), highway_type=tags.get("highway"),
+            source="osm",
+            confidence="verified" if tags.get("source:maxheight") == "survey" else "reported",
+        ))
 
     # Second pass: process ways with maxheight
     for elem in elements:
