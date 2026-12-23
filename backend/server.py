@@ -42,7 +42,7 @@ except ImportError:
 from providers import get_providers
 from billing import billing_verifier, VerificationRequest, VerificationResponse
 from common.premium_gate import require_premium
-from common.features import SOLAR_FORECAST, PROPANE_USAGE, WATER_BUDGET, WIND_SHELTER, ROAD_SIM, CAMPSITE_INDEX, CELL_STARLINK, CLAIM_LOG, TRUCK_PARKING
+from common.features import SOLAR_FORECAST, PROPANE_USAGE, WATER_BUDGET, WIND_SHELTER, ROAD_SIM, CAMPSITE_INDEX, CELL_STARLINK, CLAIM_LOG, TRUCK_PARKING, TRUCK_RESTRICTIONS
 from road_passability_service import RoadPassabilityService
 from solar_forecast_service import SolarForecastService
 from campsite_index_service import SiteFactors, Weights, score as campsite_score
@@ -7028,9 +7028,7 @@ async def search_dump_stations(request: DumpStationRequest):
           node["sanitary_dump_station"="yes"](around:{radius_meters},{request.latitude},{request.longitude});
           way["amenity"="sanitary_dump_station"](around:{radius_meters},{request.latitude},{request.longitude});
         );
-        out body;
-        >;
-        out skel qt;
+        out center;
         """
         
         async with httpx.AsyncClient(timeout=45.0) as client:
@@ -7071,7 +7069,7 @@ async def search_dump_stations(request: DumpStationRequest):
             else:
                 continue
             
-            if not lat or not lon:
+            if lat is None or lon is None:
                 continue
             
             # Avoid duplicates
@@ -7081,9 +7079,9 @@ async def search_dump_stations(request: DumpStationRequest):
             seen_coords.add(coord_key)
             
             # Calculate distance
-            distance_miles = math.sqrt(
-                (lat - request.latitude) ** 2 + (lon - request.longitude) ** 2
-            ) * 69.0
+            distance_miles = haversine_miles(request.latitude, request.longitude, lat, lon)
+            if distance_miles > request.radius_miles:
+                continue
             
             tags = element.get("tags", {})
             
@@ -8733,9 +8731,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
           way["shop"="car"]["car"~"rv|motorhome|caravan"](around:{radius_meters},{request.latitude},{request.longitude});
           way["shop"="caravan"](around:{radius_meters},{request.latitude},{request.longitude});
         );
-        out body;
-        >;
-        out skel qt;
+        out center;
         """
         
         async with httpx.AsyncClient(timeout=45.0) as client:
@@ -8776,13 +8772,13 @@ async def search_rv_dealerships(request: RVDealershipRequest):
             else:
                 continue
             
-            if not lat or not lon:
+            if lat is None or lon is None:
                 continue
             
             # Calculate distance
-            distance_miles = math.sqrt(
-                (lat - request.latitude) ** 2 + (lon - request.longitude) ** 2
-            ) * 69.0
+            distance_miles = haversine_miles(request.latitude, request.longitude, lat, lon)
+            if distance_miles > request.radius_miles:
+                continue
             
             tags = element.get("tags", {})
             shop_type = tags.get("shop", "")
@@ -8912,7 +8908,7 @@ async def search_rv_dealerships(request: RVDealershipRequest):
     except Exception as e:
         logger.error(f"Error searching RV dealerships: {e}")
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="Unable to search for RV dealerships. Please check your internet connection and try again."
         )
 
