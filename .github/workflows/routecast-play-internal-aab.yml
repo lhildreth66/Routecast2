@@ -41,6 +41,11 @@ jobs:
           }
           console.log('Verified Android release identity and production build profile.');
           NODE
+      - name: Install RouteCast frontend dependencies
+        working-directory: frontend
+        run: |
+          corepack enable
+          yarn install --frozen-lockfile --ignore-engines
       - name: Build signed Play Store AAB on Expo EAS
         working-directory: frontend
         env:
