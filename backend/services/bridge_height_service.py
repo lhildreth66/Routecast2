@@ -275,90 +275,66 @@ def parse_maxheight(value: str) -> Optional[float]:
 
 
 def extract_bridge_data(elements: List[Dict], route_points: List[Tuple[float, float]]) -> List[BridgeHeightResult]:
-    """
-    Extract bridge clearance data from Overpass response.
-    """
+    """Extract mapped clearance restrictions from OSM nodes and ways near a route."""
     bridges = []
-    node_coords = {}
+    node_coords = {
+        elem.get("id"): (elem.get("lat"), elem.get("lon"))
+        for elem in elements if elem.get("type") == "node"
+    }
 
-    # First pass: collect node coordinates
     for elem in elements:
-        if elem.get("type") == "node":
-            node_coords[elem["id"]] = (elem.get("lat"), elem.get("lon"))
-
-    # Second pass: process ways with maxheight
-    for elem in elements:
-        if elem.get("type") != "way":
+        if elem.get("type") not in ("node", "way"):
             continue
-
-        tags = elem.get("tags", {})
-
-        # Get maxheight value (try multiple tag variants)
-        maxheight_str = (
-            tags.get("maxheight") or
-            tags.get("maxheight:physical") or
-            tags.get("maxheight:legal")
-        )
-
-        if not maxheight_str:
+        tags = elem.get("tags") or {}
+        raw_height = tags.get("maxheight") or tags.get("maxheight:physical") or tags.get("maxheight:legal")
+        if not raw_height:
             continue
-
-        clearance_m = parse_maxheight(maxheight_str)
+        clearance_m = parse_maxheight(raw_height)
         if clearance_m is None or clearance_m <= 0:
             continue
 
-        # Get center point of the way
-        nodes = elem.get("nodes", [])
-        way_coords = [node_coords.get(n) for n in nodes if n in node_coords]
-        way_coords = [c for c in way_coords if c and c[0] and c[1]]
+        if elem.get("type") == "node":
+            lat, lon = elem.get("lat"), elem.get("lon")
+        else:
+            coords = [node_coords.get(n) for n in elem.get("nodes", [])]
+            coords = [c for c in coords if c and c[0] is not None and c[1] is not None]
+            if not coords:
+                coords = [
+                    (p.get("lat"), p.get("lon"))
+                    for p in (elem.get("geometry") or [])
+                    if isinstance(p, dict) and p.get("lat") is not None and p.get("lon") is not None
+                ]
+            if not coords:
+                center = elem.get("center") or {}
+                coords = [(center.get("lat"), center.get("lon"))]
+            coords = [c for c in coords if c[0] is not None and c[1] is not None]
+            if not coords:
+                continue
+            lat = sum(c[0] for c in coords) / len(coords)
+            lon = sum(c[1] for c in coords) / len(coords)
 
-        if not way_coords:
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            continue
+        if not route_points or min(haversine_distance(lat, lon, p[0], p[1]) for p in route_points) > 0.5:
             continue
 
-        # Calculate center point
-        center_lat = sum(c[0] for c in way_coords) / len(way_coords)
-        center_lon = sum(c[1] for c in way_coords) / len(way_coords)
-
-        # Check if this bridge is near our route
-        min_distance = float('inf')
-        for rp in route_points:
-            dist = haversine_distance(center_lat, center_lon, rp[0], rp[1])
-            min_distance = min(min_distance, dist)
-
-        # Only include bridges within 0.5 miles of route
-        if min_distance > 0.5:
-            continue
-
-        # Build location name
-        location_parts = []
+        parts = []
         if tags.get("name"):
-            location_parts.append(tags["name"])
+            parts.append(tags["name"])
         if tags.get("highway"):
-            location_parts.append(f"({tags['highway']})")
+            parts.append(f"({tags['highway']})")
         if tags.get("ref"):
-            location_parts.append(tags["ref"])
-
-        location_name = " ".join(location_parts) if location_parts else "Bridge/Overpass"
-
-        # Determine confidence level
-        confidence = "estimated"
-        if tags.get("source:maxheight") == "survey":
-            confidence = "verified"
-        elif tags.get("maxheight:physical"):
-            confidence = "verified"
-
+            parts.append(tags["ref"])
         bridges.append(BridgeHeightResult(
-            location_name=location_name,
-            latitude=center_lat,
-            longitude=center_lon,
+            location_name=" ".join(parts) if parts else "Height restriction",
+            latitude=lat, longitude=lon,
             clearance_meters=clearance_m,
             clearance_ft=meters_to_feet(clearance_m),
             osm_id=elem.get("id"),
             highway_type=tags.get("highway"),
             source="osm",
-            confidence=confidence
+            confidence="verified" if tags.get("source:maxheight") == "survey" else "estimated",
         ))
-
     return bridges
 
 
