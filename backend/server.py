@@ -6903,6 +6903,8 @@ async def search_free_camping(request: FreeCampingRequest):
 async def search_dump_stations(request: DumpStationRequest):
     """Find RV dump stations near given coordinates using OpenStreetMap data."""
     require_premium(request.subscription_id, CAMPSITE_INDEX)  # Reuse campsite_index feature
+    if not 1 <= request.radius_miles <= 100:
+        raise HTTPException(status_code=422, detail="Search radius must be between 1 and 100 miles")
     
     try:
         # Convert miles to meters for Overpass API
@@ -6914,6 +6916,8 @@ async def search_dump_stations(request: DumpStationRequest):
         (
           node["amenity"="sanitary_dump_station"](around:{radius_meters},{request.latitude},{request.longitude});
           node["sanitary_dump_station"="yes"](around:{radius_meters},{request.latitude},{request.longitude});
+          node["waterway"="sanitary_dump_station"](around:{radius_meters},{request.latitude},{request.longitude});
+          way["sanitary_dump_station"="yes"](around:{radius_meters},{request.latitude},{request.longitude});
           way["amenity"="sanitary_dump_station"](around:{radius_meters},{request.latitude},{request.longitude});
         );
         out center;
@@ -6939,7 +6943,7 @@ async def search_dump_stations(request: DumpStationRequest):
             else:
                 continue
             
-            if not lat or not lon:
+            if lat is None or lon is None:
                 continue
             
             # Avoid duplicates
@@ -6949,9 +6953,9 @@ async def search_dump_stations(request: DumpStationRequest):
             seen_coords.add(coord_key)
             
             # Calculate distance
-            distance_miles = math.sqrt(
-                (lat - request.latitude) ** 2 + (lon - request.longitude) ** 2
-            ) * 69.0
+            distance_miles = _haversine_meters(request.latitude, request.longitude, lat, lon) * 0.000621371
+            if distance_miles > request.radius_miles:
+                continue
             
             tags = element.get("tags", {})
             
@@ -6975,10 +6979,10 @@ async def search_dump_stations(request: DumpStationRequest):
             # Determine if free
             fee = tags.get("fee", "unknown")
             is_free = fee == "no"
-            cost = "Free" if is_free else tags.get("charge", "$5-10 (typical)")
+            cost = "Free" if is_free else tags.get("charge", "Fee unknown")
             
             # Hours
-            hours = tags.get("opening_hours", "24/7")
+            hours = tags.get("opening_hours", "Hours unknown")
             if hours == "24/7":
                 hours = "Open 24 hours"
             
@@ -7023,7 +7027,7 @@ async def search_dump_stations(request: DumpStationRequest):
             vicinity = tags.get("addr:city") or None
             
             # Rating (default)
-            rating = 3.5
+            rating = 0.0  # No verified rating source available
             
             stations.append(DumpStation(
                 name=name,
