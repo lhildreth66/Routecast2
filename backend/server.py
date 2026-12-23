@@ -7031,30 +7031,17 @@ async def search_dump_stations(request: DumpStationRequest):
         out center;
         """
         
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            # Try multiple Overpass API instances for better reliability
-            overpass_urls = [
-                "https://overpass-api.de/api/interpreter",
-                "https://overpass.kumi.systems/api/interpreter",
-            ]
-            
-            osm_data = None
-            last_error = None
-            
-            for url in overpass_urls:
-                try:
-                    osm_response = await client.post(url, data=overpass_query)
-                    osm_response.raise_for_status()
-                    osm_data = osm_response.json()
-                    break  # Success, exit loop
-                except Exception as e:
-                    last_error = e
-                    logger.warning(f"Dump stations - Overpass instance {url} failed: {e}")
-                    continue
-            
-            if osm_data is None:
-                raise last_error or Exception("All Overpass instances failed")
-        
+        try:
+            osm_data = await _fetch_overpass_data(overpass_query, "Dump stations")
+            if not isinstance(osm_data, dict) or not isinstance(osm_data.get("elements"), list) or osm_data.get("remark"):
+                raise ValueError("Invalid or overloaded Overpass response")
+        except (OverpassError, ValueError, httpx.HTTPError) as exc:
+            logger.warning("Dump station map data unavailable: %s", exc)
+            raise HTTPException(
+                status_code=503,
+                detail="Dump station mapping data unavailable. Please try again later.",
+            ) from exc
+
         stations = []
         seen_coords = set()
         
@@ -7105,10 +7092,10 @@ async def search_dump_stations(request: DumpStationRequest):
             # Determine if free
             fee = tags.get("fee", "unknown")
             is_free = fee == "no"
-            cost = "Free" if is_free else tags.get("charge", "$5-10 (typical)")
+            cost = "Free" if is_free else tags.get("charge", "Unknown")
             
             # Hours
-            hours = tags.get("opening_hours", "24/7")
+            hours = tags.get("opening_hours", "Unknown")
             if hours == "24/7":
                 hours = "Open 24 hours"
             
@@ -7153,7 +7140,7 @@ async def search_dump_stations(request: DumpStationRequest):
             vicinity = tags.get("addr:city") or None
             
             # Rating (default)
-            rating = 3.5
+            rating = 0.0
             
             stations.append(DumpStation(
                 name=name,
