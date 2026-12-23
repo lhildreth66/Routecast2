@@ -56,8 +56,12 @@ export default function TruckRestrictionsScreen() {
   const searchRestrictions = async () => {
     const parsedLat = parseFloat(latitude);
     const parsedLon = parseFloat(longitude);
-    if (isNaN(parsedLat) || isNaN(parsedLon)) {
+    if (isNaN(parsedLat) || isNaN(parsedLon) || Math.abs(parsedLat) > 90 || Math.abs(parsedLon) > 180) {
       setError('Please enter a location or tap "Use My Location" before searching.');
+      return;
+    }
+    if (!/^\d+$/.test(searchRadius) || Number(searchRadius) < 1 || Number(searchRadius) > 100) {
+      setError('Enter a search radius from 1 to 100 miles.');
       return;
     }
     setLoading(true);
@@ -211,7 +215,7 @@ export default function TruckRestrictionsScreen() {
             </TouchableOpacity>
 
             <InfoBanner
-                message={Platform.OS === 'android' ? 'OpenStreetMap data may be incomplete. Only the nearest 30 returned restrictions are listed. Check posted limits. An empty result does not confirm clearance.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
+                message={Platform.OS === 'android' ? 'WARNING: This is a nearby restriction lookup, not truck-safe routing. Restrictions may be missing, and results are not matched to your route. Never use an empty result as permission to enter a road. Obey posted truck restrictions.' : 'ℹ️ To keep subscription costs low, we use free mapping data. Some locations may show as "Store" or generic names. When you tap "Directions" and open in Google Maps, the full business name will appear at your destination.'}
                 style={{ marginTop: 12, marginBottom: 8 }}
               />
           </View>
