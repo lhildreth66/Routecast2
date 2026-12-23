@@ -7012,7 +7012,53 @@ async def search_free_camping(request: FreeCampingRequest):
 # ==================== Dump Station Finder Endpoint ====================
 
 @api_router.post("/dump-stations/search", response_model=DumpStationResponse)
+async def _routecast_google_places_text(query: str, latitude: float, longitude: float, radius_miles: int) -> List[Dict[str, Any]]:
+    """Use the existing server-side Google Places credential for business discovery."""
+    if not GOOGLE_PLACES_API_KEY:
+        raise HTTPException(status_code=503, detail="Google Places is not configured")
+    if not (1 <= radius_miles <= 100 and -90 <= latitude <= 90 and -180 <= longitude <= 180):
+        raise HTTPException(status_code=422, detail="Invalid search location or radius")
+    radius_m = min(50000.0, radius_miles * 1609.344)
+    payload = {
+        "textQuery": query,
+        "locationBias": {"circle": {"center": {"latitude": latitude, "longitude": longitude}, "radius": radius_m}},
+        "maxResultCount": 20,
+    }
+    headers = {
+        "X-Goog-Api-Key": GOOGLE_PLACES_API_KEY,
+        "X-Goog-FieldMask": "places.id,places.displayName,places.location,places.formattedAddress,places.nationalPhoneNumber,places.websiteUri,places.rating,places.regularOpeningHours",
+        "Content-Type": "application/json",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=18.0) as client:
+            response = await client.post("https://places.googleapis.com/v1/places:searchText", headers=headers, json=payload)
+            response.raise_for_status()
+            data = response.json()
+            return data.get("places", []) if isinstance(data.get("places", []), list) else []
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.error("Google Places lookup failed for %s: %s", query, exc)
+        raise HTTPException(status_code=503, detail="Google Places search temporarily unavailable") from exc
+
+
 async def search_dump_stations(request: DumpStationRequest):
+
+    require_premium(request.subscription_id, CAMPSITE_INDEX)
+    places = await _routecast_google_places_text("RV dump station sanitary dump", request.latitude, request.longitude, request.radius_miles)
+    stations = []
+    seen = set()
+    for place in places:
+        loc = place.get("location") or {}
+        lat, lon = loc.get("latitude"), loc.get("longitude")
+        if lat is None or lon is None:
+            continue
+        miles = haversine_miles(request.latitude, request.longitude, lat, lon)
+        if miles > request.radius_miles or place.get("id") in seen:
+            continue
+        seen.add(place.get("id"))
+        name = (place.get("displayName") or {}).get("text") or "RV dump station"
+        stations.append(DumpStation(name=name, type="RV dump station", distance_miles=round(miles, 1), latitude=lat, longitude=lon, description="Call to verify dump facilities, access, fees, and water availability.", has_potable_water=False, is_free=False, cost="Unknown", hours="Call to verify", restrictions=[], access="unknown", rating=place.get("rating") or 0.0, address=place.get("formattedAddress"), website=place.get("websiteUri"), phone=place.get("nationalPhoneNumber")))
+    stations.sort(key=lambda item: item.distance_miles)
+    return DumpStationResponse(stations=stations[:20])
     """Find RV dump stations near given coordinates using OpenStreetMap data."""
     require_premium(request.subscription_id, CAMPSITE_INDEX)  # Reuse campsite_index feature
     
@@ -8701,6 +8747,24 @@ async def search_last_chance_supplies(request: LastChanceRequest):
 
 @api_router.post("/rv-dealerships/search", response_model=RVDealershipResponse)
 async def search_rv_dealerships(request: RVDealershipRequest):
+
+    require_premium(request.subscription_id, CAMPSITE_INDEX)
+    places = await _routecast_google_places_text("RV dealership motorhome repair service", request.latitude, request.longitude, request.radius_miles)
+    dealerships = []
+    seen = set()
+    for place in places:
+        loc = place.get("location") or {}
+        lat, lon = loc.get("latitude"), loc.get("longitude")
+        if lat is None or lon is None:
+            continue
+        miles = haversine_miles(request.latitude, request.longitude, lat, lon)
+        if miles > request.radius_miles or place.get("id") in seen:
+            continue
+        seen.add(place.get("id"))
+        name = (place.get("displayName") or {}).get("text") or "RV dealership"
+        dealerships.append(RVDealership(name=name, type="Dealership / Service", distance_miles=round(miles, 1), latitude=lat, longitude=lon, description="Contact business to confirm RV sales or service availability.", hours="Call for hours", phone=place.get("nationalPhoneNumber") or "Not listed", services=["Call to confirm"], brands=[], rating=place.get("rating") or 0.0, address=place.get("formattedAddress"), website=place.get("websiteUri")))
+    dealerships.sort(key=lambda item: item.distance_miles)
+    return RVDealershipResponse(dealerships=dealerships[:20])
     """Find RV dealerships, service centers, and parts stores near given coordinates using OpenStreetMap data."""
     require_premium(request.subscription_id, CAMPSITE_INDEX)  # Reuse campsite_index feature
     
