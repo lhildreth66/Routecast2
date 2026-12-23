@@ -1,0 +1,19 @@
+name: Bridge clearance safety regression
+on:
+  push:
+    branches: [backend/testflight-support]
+    paths:
+      - 'backend/services/bridge_height_service.py'
+      - 'backend/test_bridge_clearance_safety.py'
+      - '.github/workflows/bridge-clearance-safety.yml'
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install httpx
+      - run: python backend/test_bridge_clearance_safety.py
