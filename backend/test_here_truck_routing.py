@@ -12,7 +12,7 @@ spec.loader.exec_module(mod)
 
 def handler(request):
     assert request.url.params["transportMode"] == "truck"
-    assert request.url.params["truck[height]"] == "411"
+    assert request.url.params["vehicle[height]"] == "411"
     assert request.url.params["apikey"] == "fake-test-key"
     return httpx.Response(200, json={"routes":[{"sections":[{"summary":{"length":1250,"duration":120},"polyline":"abc","notices":[]}]}]})
 
