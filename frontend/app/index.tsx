@@ -1543,7 +1543,7 @@ export default function HomeScreen() {
                     <View style={styles.quickAccessIconCircle}>
                       <Ionicons name="bonfire" size={22} color="#10b981" />
                     </View>
-                    <Text style={styles.quickAccessText} numberOfLines={android ? undefined : 1}>Boondockers</Text>
+                    <Text style={styles.quickAccessText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>Boondockers</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.quickAccessBtn}
