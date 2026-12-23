@@ -45,7 +45,8 @@ def _cache_set(key: str, value: List[Dict]) -> None:
 
 # Overpass API endpoints (public, no key required)
 OVERPASS_API_URL = "https://overpass-api.de/api/interpreter"
-OVERPASS_BACKUP_URL = "https://overpass.kumi.systems/api/interpreter"
+OVERPASS_BACKUP_URL = "https://overpass.private.coffee/api/interpreter"
+OVERPASS_THIRD_URL = "https://overpass.nchc.org.tw/api/interpreter"
 
 # LCM API placeholder (for future integration)
 LCM_API_KEY = os.environ.get("LCM_API_KEY")
@@ -189,6 +190,9 @@ async def query_overpass_for_clearances(
       way["maxheight"]({bbox});
       way["maxheight:physical"]({bbox});
       node["maxheight"]({bbox});
+      node["maxheight:physical"]({bbox});
+      node["maxheight:legal"]({bbox});
+      way["maxheight:legal"]({bbox});
       way["bridge"]["maxheight"]({bbox});
       way["tunnel"]["maxheight"]({bbox});
       way["man_made"="bridge"]["maxheight"]({bbox});
@@ -198,40 +202,40 @@ async def query_overpass_for_clearances(
     out skel qt;
     """
 
-    results = []
-    any_endpoint_succeeded = False
-
-    # Hard per-request timeout of 5 s per endpoint; total ceiling enforced by
-    # the asyncio.wait_for in get_bridge_clearances_for_route.
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(5.0, connect=3.0)
-    ) as client:
-        for api_url in [OVERPASS_API_URL, OVERPASS_BACKUP_URL]:
+    # Keep the entire lookup inside the caller's 8-second safety deadline.
+    # Public Overpass mirrors are independent and frequently rate-limited.
+    endpoints = (OVERPASS_API_URL, OVERPASS_BACKUP_URL, OVERPASS_THIRD_URL)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(6.5, connect=2.5)) as client:
+        async def fetch_one(url: str):
             try:
                 response = await client.post(
-                    api_url,
+                    url,
                     data={"data": query},
-                    headers={"Content-Type": "application/x-www-form-urlencoded"}
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("elements"), list):
+                    raise ValueError("Overpass response missing elements list")
+                return payload["elements"]
+            except Exception as exc:
+                print(f"[bridge_height] Overpass mirror failed ({url}): {type(exc).__name__}: {exc}")
+                raise
 
-                if response.status_code == 200:
-                    data = response.json()
-                    results = data.get("elements", [])
-                    any_endpoint_succeeded = True
-                    break
+        tasks = [asyncio.create_task(fetch_one(url)) for url in endpoints]
+        try:
+            for completed in asyncio.as_completed(tasks):
+                try:
+                    return await completed
+                except Exception:
+                    continue
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
-            except Exception as e:
-                print(f"Overpass API error ({api_url}): {e}")
-                continue
-
-    if not any_endpoint_succeeded:
-        # Every mirror errored or returned a non-200 status — this is a genuine service
-        # failure, NOT a confirmed "zero bridges on this route" result. Raise so callers
-        # (get_bridge_clearances_for_route_with_status) can report it as uncertain rather
-        # than silently returning [] indistinguishable from a real clean check.
-        raise OverpassUnavailable("All Overpass endpoints failed or returned a non-200 status")
-
-    return results
+    raise OverpassUnavailable("All Overpass mirrors failed")
 
 
 def parse_maxheight(value: str) -> Optional[float]:
