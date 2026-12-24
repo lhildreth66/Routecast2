@@ -26,9 +26,8 @@ export function bridgePanel(os: string, hasAlerts: boolean, enabled: boolean | u
 }
 
 // ─── Android: Google Maps handoff warning ─────────────────────────────────────
-// RouteCast does not yet plan routes for vehicle height, and Google Maps calculates its own
-// route without receiving the height. No trip with a vehicle height is ever "verified" for
-// clearance, so the warning is shown before every handoff when a height was supplied.
+// Google Maps calculates its own route without receiving the height, even when RouteCast's route
+// was planned for it. The warning is shown before every handoff for a tall vehicle.
 
 /** Vehicle details the Android home screen attaches to a trip (client-side only). */
 export type TripVehicle = { height_ft: number | null; trucker_mode: boolean; vehicle_type: string };
@@ -36,6 +35,49 @@ export type TripVehicle = { height_ft: number | null; trucker_mode: boolean; veh
 export function formatHeight(ft: number) {
   const inches = Math.round(ft * 12);
   return Math.floor(inches / 12) + ' ft ' + (inches % 12) + ' in';
+}
+
+const usable = (h: unknown): h is number => typeof h === 'number' && Number.isFinite(h) && h > 0;
+
+/** A trip that needs clearance: it has a vehicle height, or Trucker Mode is on. */
+export function isTallTrip(vehicle: TripVehicle | undefined) {
+  return usable(vehicle?.height_ft) || !!vehicle?.trucker_mode;
+}
+
+/** The trip's vehicle. A saved route may lack it, but the server still says a check was asked for. */
+export function tripVehicle(route: { client_vehicle?: TripVehicle; bridge_alerts_enabled?: boolean;
+  bridge_clearance_alerts?: { vehicle_height_ft?: unknown }[] } | null | undefined): TripVehicle | undefined {
+  if (route?.client_vehicle || !route?.bridge_alerts_enabled) return route?.client_vehicle;
+  const h = route.bridge_clearance_alerts?.[0]?.vehicle_height_ft;
+  return { height_ft: usable(h) ? h : null, trucker_mode: true, vehicle_type: 'unknown' };
+}
+
+export type TallNavigation = { target: 'bridges' | 'directions'; button: string; cardTitle: string; note: string; blocked: boolean; planned: boolean };
+
+/** What Navigate does for a tall vehicle: it stays in RouteCast, because Google Maps would choose its
+ * own road. A route with a known low bridge or restriction opens the details, never the directions,
+ * and is never called recommended. Null for ordinary trips, which are unchanged. */
+export function tallNavigation(route: { client_vehicle?: TripVehicle; bridge_alerts_enabled?: boolean;
+  bridge_clearance_alerts?: { margin_ft?: unknown; vehicle_height_ft?: unknown }[]; routing_provider?: string; clearance_status?: string } | null | undefined): TallNavigation | null {
+  const vehicle = tripVehicle(route);
+  if (!isTallTrip(vehicle)) return null;
+  const mine = usable(vehicle?.height_ft) ? 'your ' + formatHeight(vehicle!.height_ft as number) + ' vehicle' : 'your vehicle';
+  // Without a height, even a truck route was not planned around one.
+  const planned = route?.routing_provider === 'here' && usable(vehicle?.height_ft);
+  if (hasClearanceConflict(route?.bridge_clearance_alerts) || route?.clearance_status === 'restriction_detected') {
+    // HERE restrictions lie on the route itself; the other check also returns bridges nearby.
+    return { target: 'bridges', button: 'Low Bridge: See Details', cardTitle: planned ? 'Do Not Take This Route' : 'Low Bridge On or Near Route', blocked: true, planned,
+      note: 'A clearance on or near this route is lower than ' + mine + '. Change your start, destination or stops and search again.' };
+  }
+  if (route?.routing_provider === 'here' && route.clearance_status !== 'no_known_restriction') {
+    return { target: 'directions', button: 'View Directions', cardTitle: 'Check This Route First', blocked: true, planned,
+      note: 'This route breaks a road restriction for ' + mine + '. Check it before you drive.' };
+  }
+  return planned
+    ? { target: 'directions', button: 'View Directions', cardTitle: 'Route for Your Vehicle', blocked: false, planned,
+        note: 'Planned for ' + mine + '. Map records can miss a bridge, so obey posted clearances.' }
+    : { target: 'directions', button: 'View Directions', cardTitle: 'Clearance Not Verified', blocked: false, planned,
+        note: 'This route was not planned for ' + mine + '. Watch for low bridges.' };
 }
 
 /** True when any returned clearance is below the vehicle height. */
@@ -46,16 +88,20 @@ export function hasClearanceConflict(alerts: { margin_ft?: unknown }[] | undefin
 export function navigationClearanceWarning(
   vehicle: TripVehicle | undefined,
   alerts: { margin_ft?: unknown }[] | undefined,
+  planned = false,
 ): { title: string; message: string; confirm: string } | null {
+  if (!isTallTrip(vehicle)) return null;
   const h = vehicle?.height_ft;
-  if (typeof h !== 'number' || !Number.isFinite(h) || h <= 0) return null;
-  const height = formatHeight(h);
+  // Trucker Mode with an unreadable height still warns: not knowing is no reason to stay quiet.
+  const height = usable(h) ? formatHeight(h) + ' vehicle' : 'vehicle';
   const conflict = hasClearanceConflict(alerts);
   return {
-    title: conflict ? 'Low bridge on or near this route' : 'Clearance not verified',
+    title: conflict ? 'Low bridge on or near this route' : planned ? 'Google Maps ignores your height' : 'Clearance not verified',
     message: (conflict
-      ? 'RouteCast found a clearance lower than your ' + height + ' vehicle on or near the route it checked.\n\n'
-      : 'Bridge and overpass clearance for this trip is not verified for your ' + height + ' vehicle.\n\n') +
+      ? 'RouteCast found a clearance lower than your ' + height + ' on or near the route it checked.\n\n'
+      : planned
+        ? 'RouteCast planned this route for your ' + height + '. Google Maps will not follow it.\n\n'
+        : 'Bridge and overpass clearance for this trip is not verified for your ' + height + '.\n\n') +
       'Google Maps calculates its own route. It does not receive your vehicle height, and RouteCast has not ' +
       'checked the route Google Maps chooses. It may differ from the route shown here.\n\n' +
       'Follow posted clearance signs and use routing made for your vehicle.',
@@ -64,21 +110,28 @@ export function navigationClearanceWarning(
 }
 
 // ─── Android: route results clearance banner ─────────────────────────────────
-// Shown on every trip that has a vehicle height or Trucker Mode. Never green: until routes are
-// planned for vehicle height, no result is a confirmation that the route clears the vehicle.
+// Shown on every trip that has a vehicle height or Trucker Mode. Never green: no map result is a
+// confirmation that the route clears the vehicle.
 export function routeClearanceBanner(
   vehicle: TripVehicle | undefined,
   alerts: { margin_ft?: unknown }[] | undefined,
   checkEnabled: boolean | undefined,
   checkSucceeded: boolean | undefined,
-): { tone: 'danger' | 'warning'; title: string; detail: string } | null {
+  route?: { routing_provider?: string; clearance_status?: string },
+): { tone: 'danger' | 'warning' | 'info'; title: string; detail: string } | null {
   const h = vehicle?.height_ft;
   const hasHeight = typeof h === 'number' && Number.isFinite(h) && h > 0;
   if (!hasHeight && !vehicle?.trucker_mode) return null;
   const height = hasHeight ? 'your ' + formatHeight(h as number) + ' vehicle' : 'your vehicle';
-  if (hasClearanceConflict(alerts)) {
+  if (hasClearanceConflict(alerts) || route?.clearance_status === 'restriction_detected') {
     return { tone: 'danger', title: 'Low bridge on or near this route',
       detail: 'A clearance lower than ' + height + ' is on or near the route RouteCast checked. Do not follow this route until you confirm it avoids that structure. Details are in the Bridges tab.' };
+  }
+  if (route?.routing_provider === 'here' && hasHeight && route.clearance_status === 'no_known_restriction') {
+    return { tone: 'info', title: 'No Known Height Limits', detail: 'This route was planned for ' + height + '. Map records can miss a bridge, so watch for posted clearances.' };
+  }
+  if (route?.routing_provider === 'here' && route.clearance_status !== 'no_known_restriction') {
+    return { tone: 'danger', title: 'Road Restriction on This Route', detail: 'This route breaks a road restriction for ' + height + '. Check it before you drive.' };
   }
   const list = alerts || [];
   const reason = !hasHeight
@@ -153,7 +206,9 @@ export function classifyBridges(alerts: Record<string, unknown>[] | undefined, r
     const clearance = num(a.clearance_ft), vehicle = num(a.vehicle_height_ft);
     const margin = num(a.margin_ft) ?? (clearance != null && vehicle != null ? clearance - vehicle : null);
     const lat = num(a.latitude), lon = num(a.longitude);
-    const onRoute = lat != null && lon != null && line.length > 1 && metersToRoute(lat, lon, line) <= ON_ROUTE_METERS;
+    // HERE reports restrictions that the route itself breaks.
+    const onRoute = a.source === 'here' ||
+      (lat != null && lon != null && line.length > 1 && metersToRoute(lat, lon, line) <= ON_ROUTE_METERS);
     return {
       row: {
         name: typeof a.bridge_name === 'string' && a.bridge_name.trim() ? a.bridge_name.trim() : 'Unnamed structure',

@@ -293,8 +293,8 @@ export default function WeatherAlertsScreen() {
               })
             ) : android ? (
               <View style={styles.noAlerts}>
-                <Text style={styles.noAlertsTitle}>
-                  {routeData.bridge_check_succeeded === true ? 'No mapped low bridges returned' : 'Clearance not confirmed'}
+                <Text style={[styles.noAlertsTitle, { color: '#f59e0b' }]}>
+                  {routeData.bridge_check_succeeded === true ? 'No mapped low bridges returned' : 'Clearance not verified'}
                 </Text>
                 <Text style={styles.noAlertsText}>Map data may be incomplete. Verify posted limits.</Text>
               </View>

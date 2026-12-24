@@ -6,7 +6,8 @@ describe('Google Maps handoff clearance warning (Android)', () => {
   test('no vehicle height: no warning, navigation unchanged for ordinary trips', () => {
     expect(navigationClearanceWarning(undefined, [])).toBeNull();
     expect(navigationClearanceWarning({ height_ft: null, trucker_mode: false, vehicle_type: 'car' }, [])).toBeNull();
-    expect(navigationClearanceWarning({ height_ft: NaN, trucker_mode: true, vehicle_type: 'semi' }, [])).toBeNull();
+    // Trucker Mode without a usable height still warns: the height is unknown, not fine.
+    expect(navigationClearanceWarning({ height_ft: NaN, trucker_mode: true, vehicle_type: 'semi' }, [])!.title).toBe('Clearance not verified');
   });
 
   test('a height with no returned bridges is NOT verified: warning still shown', () => {
@@ -146,4 +147,71 @@ describe('bridge list presentation (Android)', () => {
     expect([severityOf(-0.1), severityOf(0), severityOf(0.99), severityOf(1), severityOf(1.99), severityOf(2), severityOf(null)])
       .toEqual(['too_low', 'tight', 'tight', 'low', 'low', 'higher', 'unknown']);
   });
+});
+
+import { tallNavigation, tripVehicle } from '../app/utils/bridgeClearance';
+
+describe('Navigate for tall vehicles (Android)', () => {
+  const car = { height_ft: null, trucker_mode: false, vehicle_type: 'car' };
+  const low = [{ margin_ft: -1.2, vehicle_height_ft: 13.5 }];
+  const text = (n: object) => JSON.stringify(n);
+
+  test('ordinary trips and old saved routes are unchanged', () => {
+    expect(tallNavigation({ client_vehicle: car })).toBeNull();
+    expect(tallNavigation({})).toBeNull();
+    expect(tallNavigation(null)).toBeNull();
+  });
+
+  test('a tall vehicle opens the RouteCast directions, whichever map planned the route', () => {
+    expect(tallNavigation({ client_vehicle: truck })).toMatchObject({ target: 'directions', button: 'View Directions', cardTitle: 'Clearance Not Verified', planned: false, blocked: false });
+    expect(tallNavigation({ client_vehicle: truck, routing_provider: 'here', clearance_status: 'no_known_restriction' }))
+      .toMatchObject({ target: 'directions', cardTitle: 'Route for Your Vehicle', planned: true, blocked: false });
+  });
+
+  test('a low bridge opens the details instead, from either source', () => {
+    expect(tallNavigation({ client_vehicle: truck, bridge_clearance_alerts: low })).toMatchObject({ target: 'bridges', blocked: true, cardTitle: 'Low Bridge On or Near Route' });
+    expect(tallNavigation({ client_vehicle: truck, bridge_clearance_alerts: low, routing_provider: 'here', clearance_status: 'restriction_detected' }))
+      .toMatchObject({ target: 'bridges', blocked: true, cardTitle: 'Do Not Take This Route' });
+    expect(tallNavigation({ client_vehicle: truck, clearance_status: 'restriction_detected' })!.blocked).toBe(true);
+  });
+
+  test('another broken restriction, or a missing result, is not presented as a planned route', () => {
+    for (const clearance_status of ['unverified', undefined]) {
+      expect(tallNavigation({ client_vehicle: truck, routing_provider: 'here', clearance_status })!.blocked).toBe(true);
+      expect(routeClearanceBanner(truck, [], true, true, { routing_provider: 'here', clearance_status })!.tone).toBe('danger');
+    }
+  });
+
+  test('Trucker Mode without a height is never called planned for the vehicle', () => {
+    const noHeight = { height_ft: null, trucker_mode: true, vehicle_type: 'semi' };
+    const route = { client_vehicle: noHeight, routing_provider: 'here', clearance_status: 'no_known_restriction' };
+    expect(tallNavigation(route)).toMatchObject({ planned: false, cardTitle: 'Clearance Not Verified' });
+    expect(routeClearanceBanner(noHeight, [], true, true, route)).toMatchObject({ tone: 'warning', title: 'Clearance Not Verified' });
+  });
+
+  test('a saved route without vehicle details still counts when the server checked it', () => {
+    expect(tripVehicle({ bridge_alerts_enabled: true, bridge_clearance_alerts: low })!.height_ft).toBe(13.5);
+    expect(tallNavigation({ bridge_alerts_enabled: true })!.target).toBe('directions');
+  });
+
+  test('no result says recommended or safe, and Google Maps still warns on a planned route', () => {
+    for (const alerts of [[], low]) for (const routing_provider of ['here', 'mapbox']) for (const clearance_status of ['no_known_restriction', 'unverified', 'restriction_detected']) {
+      const route = { client_vehicle: truck, bridge_clearance_alerts: alerts, routing_provider, clearance_status };
+      const shown = text(tallNavigation(route)!) + text(routeClearanceBanner(truck, alerts, true, true, route)!);
+      expect(shown).not.toMatch(/recommend|\bsafe\b|all clear|cleared/i);
+    }
+    const w = navigationClearanceWarning(truck, [], true)!;
+    expect(w.title).toBe('Google Maps ignores your height');
+    expect(w.message).toMatch(/does not receive your vehicle height/);
+  });
+});
+
+test('a HERE restriction is listed as on the route', () => {
+  expect(classifyBridges([{ clearance_ft: 12.3, vehicle_height_ft: 13.5, source: 'here' }], undefined)[0].placement).toBe('on_route');
+});
+
+test('the route screen keeps tall vehicles in RouteCast when Navigate is pressed', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../app/route.tsx'), 'utf8');
+  expect(src).toContain('tall ? openTab(tall.target) : withClearanceWarning(');
+  expect(src).toContain("Platform.OS === 'android' ? tallNavigation(routeData) : null");
 });

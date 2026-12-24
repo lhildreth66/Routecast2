@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  LayoutChangeEvent,
   TouchableOpacity,
   ActivityIndicator,
   Platform,
@@ -25,7 +26,7 @@ import { buildUrl } from '../lib/apiConfig';
 import { WebView } from 'react-native-webview';
 import { resolveRoutePointCondition } from './utils/routeCondition';
 import { getActionBarBottomPadding } from './utils/layoutInsets';
-import { bridgePanel, navigationClearanceWarning, routeClearanceBanner, TripVehicle, classifyBridges, SEVERITY_TEXT } from './utils/bridgeClearance';
+import { bridgePanel, navigationClearanceWarning, routeClearanceBanner, TripVehicle, classifyBridges, SEVERITY_TEXT, tallNavigation, tripVehicle } from './utils/bridgeClearance';
 import { dedupeAlerts } from './utils/weatherAlerts';
 import { formatDistanceMiles } from './utils/distanceFormat';
 import {
@@ -178,6 +179,9 @@ interface RouteData {
   ai_summary: string | null;
   // Smart Weather Rerouting Phase 0/1 (Android Compare Routes feature) — additive/optional.
   route_geometry?: string;
+  // Set by the server when the route was planned around the vehicle's height.
+  routing_provider?: string; // 'here' | 'mapbox'
+  clearance_status?: string; // 'not_checked' | 'unverified' | 'no_known_restriction' | 'restriction_detected'
   client_vehicle?: TripVehicle; // Android: vehicle details sent with this trip (set by the home screen)
   route_alternatives?: RouteGeometryOption[];
   weather_reroute?: WeatherRerouteAssessment | null;
@@ -482,10 +486,27 @@ export default function RouteScreen() {
     [routeData]
   );
   const hasAlternates = routeOptions.length > 1;
+  // Android, tall vehicles: Navigate stays in RouteCast. The directions, map and clearance result all
+  // belong to the main route, so that is the one shown; a weather alternate has no directions of its own.
+  const tall = useMemo(() => (Platform.OS === 'android' ? tallNavigation(routeData) : null), [routeData]);
   const recommendedOption = useMemo(
-    () => getRecommendedOption(routeOptions, routeData?.weather_reroute),
-    [routeOptions, routeData?.weather_reroute]
+    () => (tall ? routeOptions.find((o) => o.index === 0) ?? null : getRecommendedOption(routeOptions, routeData?.weather_reroute)),
+    [routeOptions, routeData?.weather_reroute, tall]
   );
+  const scrollRef = useRef<ScrollView>(null);
+  const jumpToTab = useRef(false);
+  const openTab = (tab: 'bridges' | 'directions') => {
+    if (activeTab === tab) { scrollRef.current?.scrollTo({ y: tabTop.current, animated: true }); return; }
+    jumpToTab.current = true;
+    setActiveTab(tab);
+  };
+  const tabTop = useRef(0);
+  const onTabLayout = (event: LayoutChangeEvent) => {
+    tabTop.current = event.nativeEvent.layout.y;
+    if (!jumpToTab.current) return;
+    jumpToTab.current = false;
+    scrollRef.current?.scrollTo({ y: tabTop.current, animated: true });
+  };
 
 
   useEffect(() => {
@@ -664,7 +685,7 @@ export default function RouteScreen() {
   // clearance warning the driver must acknowledge. Trips without a height open as before.
   const withClearanceWarning = (go: () => void) => {
     if (Platform.OS !== 'android' || !routeData) return go();
-    const warning = navigationClearanceWarning(routeData.client_vehicle, routeData.bridge_clearance_alerts);
+    const warning = navigationClearanceWarning(tripVehicle(routeData), routeData.bridge_clearance_alerts, tall?.planned);
     if (!warning) return go();
     Alert.alert(warning.title, warning.message, [
       { text: 'Cancel', style: 'cancel' },
@@ -757,6 +778,16 @@ export default function RouteScreen() {
     return '#ef4444';
   };
 
+  const mapsButton = (
+    <TouchableOpacity
+      style={[styles.openMapsBtn, tall && styles.openMapsBtnSecondary]}
+      onPress={() => withClearanceWarning(() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps()))}
+    >
+      <Ionicons name="navigate" size={20} color="#fff" />
+      <Text style={styles.openMapsText}>{tall ? 'Google Maps (ignores height)' : 'Open in Maps App'}</Text>
+    </TouchableOpacity>
+  );
+
   return (
     <View style={styles.container}>
       {/* Compact Header */}
@@ -806,7 +837,7 @@ export default function RouteScreen() {
               <View style={styles.radarHeader}>
                 <View style={styles.radarHeaderLeft}>
                   <Ionicons name="map-outline" size={24} color="#60a5fa" />
-                  <Text style={styles.radarTitle}>Recommended Route Map</Text>
+                  <Text style={styles.radarTitle}>{tall ? 'Route Map' : 'Recommended Route Map'}</Text>
                 </View>
                 <TouchableOpacity onPress={() => setShowCompareRoutes(false)}>
                   <Ionicons name="close" size={28} color="#fff" />
@@ -870,17 +901,17 @@ export default function RouteScreen() {
 
       {/* Android: clearance banner on every trip with a vehicle height or Trucker Mode. */}
       {Platform.OS === 'android' && (() => {
-        const banner = routeClearanceBanner(routeData.client_vehicle, routeData.bridge_clearance_alerts,
-          routeData.bridge_alerts_enabled, routeData.bridge_check_succeeded);
+        const banner = routeClearanceBanner(tripVehicle(routeData), routeData.bridge_clearance_alerts,
+          routeData.bridge_alerts_enabled, routeData.bridge_check_succeeded, routeData);
         if (!banner) return null;
-        const danger = banner.tone === 'danger';
+        const danger = banner.tone === 'danger', info = banner.tone === 'info', light = danger || info;
         return (
           <View accessible accessibilityRole="alert" accessibilityLabel={banner.title + '. ' + banner.detail}
-            style={[styles.clearanceBanner, danger ? styles.clearanceBannerDanger : styles.clearanceBannerWarning]}>
-            <Ionicons name={danger ? 'warning' : 'alert-circle'} size={26} color={danger ? '#fff' : '#1c1917'} />
+            style={[styles.clearanceBanner, danger ? styles.clearanceBannerDanger : info ? styles.clearanceBannerInfo : styles.clearanceBannerWarning]}>
+            <Ionicons name={danger ? 'warning' : info ? 'information-circle' : 'alert-circle'} size={26} color={light ? '#fff' : '#1c1917'} />
             <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={[styles.clearanceBannerTitle, { color: danger ? '#fff' : '#1c1917' }]}>{banner.title}</Text>
-              <Text style={[styles.clearanceBannerText, { color: danger ? '#fee2e2' : '#292524' }]}>{banner.detail}</Text>
+              <Text style={[styles.clearanceBannerTitle, { color: light ? '#fff' : '#1c1917' }]}>{banner.title}</Text>
+              <Text style={[styles.clearanceBannerText, { color: danger ? '#fee2e2' : info ? '#dbeafe' : '#292524' }]}>{banner.detail}</Text>
             </View>
           </View>
         );
@@ -996,7 +1027,7 @@ export default function RouteScreen() {
       </View>
 
       {/* Content */}
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} style={styles.content} showsVerticalScrollIndicator={false}>
 
         {/* Recommended Route — Android only, shown first regardless of active tab, so the
             driver sees ONE recommendation immediately, never a list of alternatives to
@@ -1011,6 +1042,7 @@ export default function RouteScreen() {
             weatherReroute={routeData.weather_reroute}
             hasAlternates={hasAlternates}
             onOpenRouteMap={() => setShowCompareRoutes(true)}
+            tall={tall}
           />
         )}
 
@@ -1088,14 +1120,14 @@ export default function RouteScreen() {
             routeData.trucker_warnings?.length ?? 0
           );
           return (
-          <View style={styles.bridgesTab}>
+          <View style={styles.bridgesTab} onLayout={onTabLayout}>
             <Text style={styles.sectionTitle}>Bridge Height Hazards</Text>
             <Text style={styles.sectionSubtitle}>Low clearances that may affect your vehicle</Text>
             
             {bridgeDisplayState === 'has_alerts' && Platform.OS === 'android' ? (
               <>
                 <Text style={styles.bridgeListNote}>
-                  From OpenStreetMap clearance records. "On this route" means the record lies on the route line.
+                  {routeData.routing_provider === 'here' ? 'From HERE truck map records.' : 'From OpenStreetMap clearance records.'} "On this route" means the record lies on the route line.
                   "Near this route" means it was found nearby and may or may not be on the route.
                 </Text>
                 {classifyBridges(bridgeAlerts as unknown as Record<string, unknown>[], routeData.route_geometry).map((row, index) => {
@@ -1170,7 +1202,7 @@ export default function RouteScreen() {
             ) : bridgeDisplayState === 'could_not_verify' ? (
               <View style={styles.noBridgeAlerts}>
                 <Ionicons name="alert-circle" size={64} color="#f59e0b" />
-                <Text style={styles.noBridgeTitle}>Clearance Could Not Be Verified</Text>
+                <Text style={[styles.noBridgeTitle, Platform.OS === 'android' && { color: '#f59e0b' }]}>Clearance Could Not Be Verified</Text>
                 <Text style={styles.noBridgeText}>
                   Bridge clearance data was unavailable for this route. This is NOT a confirmation
                   that the route is clear — watch for low-clearance warning signs and verify manually.
@@ -1179,8 +1211,8 @@ export default function RouteScreen() {
             ) : Platform.OS === 'android' ? (
               <View style={styles.noBridgeAlerts}>
                 <Ionicons name="information-circle" size={64} color="#f59e0b" />
-                <Text style={styles.noBridgeTitle}>
-                  {bridgeDisplayState === 'confirmed_clear' ? 'No mapped low bridges returned' : 'Clearance not confirmed'}
+                <Text style={[styles.noBridgeTitle, { color: '#f59e0b' }]}>
+                  {bridgeDisplayState === 'confirmed_clear' ? 'No mapped low bridges returned' : 'Clearance not verified'}
                 </Text>
                 <Text style={styles.noBridgeText}>
                   {bridgeDisplayState === 'confirmed_clear'
@@ -1240,14 +1272,8 @@ export default function RouteScreen() {
 
         {/* Turn-by-Turn Directions Tab */}
         {activeTab === 'directions' && (
-          <View style={styles.directionsTab}>
-            <TouchableOpacity
-              style={styles.openMapsBtn}
-              onPress={() => withClearanceWarning(() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps()))}
-            >
-              <Ionicons name="navigate" size={20} color="#fff" />
-              <Text style={styles.openMapsText}>Open in Maps App</Text>
-            </TouchableOpacity>
+          <View style={styles.directionsTab} onLayout={onTabLayout}>
+            {tall ? <Text style={styles.tallNote}>{tall.note}</Text> : mapsButton}
 
             <Text style={styles.sectionTitle}>Turn-by-Turn with Road Conditions</Text>
             
@@ -1283,9 +1309,10 @@ export default function RouteScreen() {
             ) : (
               <View style={styles.noDirections}>
                 <Ionicons name="navigate-outline" size={48} color="#6b7280" />
-                <Text style={styles.noDirectionsText}>Tap "Open in Maps App" for navigation</Text>
+                <Text style={styles.noDirectionsText}>{tall ? 'Turn-by-turn directions are not available for this route.' : 'Tap "Open in Maps App" for navigation'}</Text>
               </View>
             )}
+            {tall && mapsButton}
           </View>
         )}
 
@@ -1311,12 +1338,12 @@ export default function RouteScreen() {
           <Text style={styles.actionText}>Share</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={styles.navBtn}
-          onPress={() => withClearanceWarning(() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps()))}
+          style={[styles.navBtn, tall?.blocked && { backgroundColor: '#b91c1c' }]}
+          onPress={() => (tall ? openTab(tall.target) : withClearanceWarning(() => (Platform.OS === 'android' && recommendedOption ? openInMapsForRoute(recommendedOption) : openInMaps())))}
         >
-          <Ionicons name="navigate" size={24} color="#fff" />
+          <Ionicons name={tall?.blocked ? 'warning' : tall ? 'list' : 'navigate'} size={24} color="#fff" />
           <Text style={styles.navText}>
-            {Platform.OS === 'android' && recommendedOption
+            {tall ? tall.button : Platform.OS === 'android' && recommendedOption
               ? getNavigationButtonLabel(recommendedOption, routeOptions, recommendedOption)
               : 'Start Navigation'}
           </Text>
@@ -1488,6 +1515,9 @@ const styles = StyleSheet.create({
   },
   clearanceBannerWarning: { backgroundColor: '#f59e0b' },
   clearanceBannerDanger: { backgroundColor: '#b91c1c' },
+  clearanceBannerInfo: { backgroundColor: '#1e40af' },
+  tallNote: { color: '#fcd34d', fontSize: 14, lineHeight: 20, marginBottom: 12 },
+  openMapsBtnSecondary: { backgroundColor: '#3f3f46', marginTop: 12 },
   clearanceBannerTitle: { fontSize: 16, fontWeight: '800' },
   clearanceBannerText: { fontSize: 14, marginTop: 4, lineHeight: 19 },
   rerouteWarning: {

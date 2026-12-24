@@ -26,6 +26,8 @@ interface RecommendedRouteSectionProps {
   /** Opens the single-route "View Recommended Route Map" view. Always available — showing the
    * recommended route's own map/weather overlay is useful even when there are no alternatives. */
   onOpenRouteMap: () => void;
+  /** Tall vehicles only: replaces the "Recommended" wording and the weather-based reason. */
+  tall?: { cardTitle: string; note: string; blocked: boolean; planned: boolean } | null;
 }
 
 /** The ONE prominent recommendation shown on the default Android results screen — no per-route
@@ -39,16 +41,18 @@ export default function RecommendedRouteSection({
   weatherReroute,
   hasAlternates,
   onOpenRouteMap,
+  tall,
 }: RecommendedRouteSectionProps) {
   const { risk } = recommended;
   const exposureMiles = getRouteExposureMiles(risk);
-  const reason = getRecommendationReason(recommended, weatherReroute, hasAlternates);
+  const reason = tall ? tall.note : getRecommendationReason(recommended, weatherReroute, hasAlternates);
+  const accent = !tall ? '#eab308' : tall.blocked ? '#ef4444' : tall.planned ? '#60a5fa' : '#f59e0b';
 
   return (
-    <View style={styles.card} testID="recommended-route-section">
+    <View style={[styles.card, { borderLeftColor: accent }]} testID="recommended-route-section">
       <View style={styles.titleRow}>
-        <Ionicons name="star" size={18} color="#eab308" />
-        <Text style={styles.title}>Recommended Route</Text>
+        <Ionicons name={!tall ? 'star' : tall.blocked || !tall.planned ? 'warning' : 'navigate'} size={18} color={accent} />
+        <Text style={styles.title}>{tall ? tall.cardTitle : 'Recommended Route'}</Text>
       </View>
 
       <Text style={styles.stats}>
@@ -75,7 +79,7 @@ export default function RecommendedRouteSection({
         onPress={onOpenRouteMap}
         accessibilityRole="button"
       >
-        <Text style={styles.advancedLinkText}>View Recommended Route Map</Text>
+        <Text style={styles.advancedLinkText}>{tall ? 'View Route Map' : 'View Recommended Route Map'}</Text>
         <Ionicons name="chevron-forward" size={14} color="#71717a" />
       </TouchableOpacity>
     </View>

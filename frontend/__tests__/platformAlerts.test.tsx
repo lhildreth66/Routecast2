@@ -34,7 +34,9 @@ test('iOS keeps its original two empty sections and inset',async()=>{
 test('Android missing bridge and weather checks never display green clearance',async()=>{
   const text=await mount('android',<Weather/>,{hazard_status:'error',bridge_check_succeeded:false});
   expect(text).not.toContain('All Clear!');
-  expect(text).toContain('Clearance not confirmed');
+  expect(text).toContain('Clearance not verified');
+  const title=tree.root.findAll(n=>n.props.children==='Clearance not verified')[0];
+  expect(Object.assign({},...title.props.style).color).toBe('#f59e0b');
 });
 test('Android bridge warnings work without generic trucker warnings',async()=>{
   await mount('android',<Weather/>,{bridge_clearance_alerts:[{warning:'Bridge fixture warning'}]});
