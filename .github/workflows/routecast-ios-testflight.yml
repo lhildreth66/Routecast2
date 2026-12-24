@@ -3,8 +3,8 @@ name: RouteCast iOS 1.0.184 TestFlight
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'ios-build-*'
+    branches:
+      - ios-build-trigger
 
 permissions:
   contents: read
