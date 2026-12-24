@@ -1,0 +1,72 @@
+name: RouteCast iOS 1.0.184 TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eas-ios-testflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: android/height-safe-navigation
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.4'
+      - name: Check Expo authentication
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Set the EXPO_TOKEN GitHub Actions secret before starting an EAS build."
+            exit 1
+          fi
+      - name: Install EAS CLI
+        run: npm install --global eas-cli@latest
+      - name: Validate iOS release config
+        working-directory: frontend
+        run: |
+          node - <<'NODE'
+          const app = require('./app.json').expo;
+          if (app.ios.bundleIdentifier !== 'com.routecast.app' || app.version !== '1.0.184') {
+            throw new Error('Release identity differs from reviewed iOS 1.0.184 / com.routecast.app');
+          }
+          console.log('Verified iOS release identity.');
+          NODE
+      - name: Install RouteCast frontend dependencies
+        working-directory: frontend
+        run: |
+          corepack enable
+          yarn install --frozen-lockfile --ignore-engines
+      - name: Build signed iOS app on Expo EAS
+        working-directory: frontend
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CI: '1'
+        run: eas build --platform ios --profile production --non-interactive --wait --json > /tmp/eas-ios-build.json
+      - name: Report EAS artifact URL
+        if: success()
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const data = JSON.parse(fs.readFileSync('/tmp/eas-ios-build.json', 'utf8'));
+          const build = Array.isArray(data) ? data[0] : data;
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## RouteCast iOS TestFlight build\n\n' +
+            'EAS build: ' + (build && build.id || 'unknown') + '\n\n' +
+            'Build page: https://expo.dev/accounts/promedtrans01/projects/routecast2/builds/' + (build && build.id || '') + '\n\n' +
+            'Next: submit this build to TestFlight — from the EAS build page use "Submit to App Store",\n' +
+            'or run `eas submit --platform ios --profile production` once an App Store Connect API key is configured.\n');
+          console.log('EAS iOS build link added to the job summary.');
+          NODE
+      - name: Submit to TestFlight (optional — needs App Store Connect API key)
+        if: success()
+        continue-on-error: true
+        working-directory: frontend
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CI: '1'
+        run: eas submit --platform ios --profile production --latest --non-interactive
