@@ -26,15 +26,19 @@ afterEach(()=>{
   Object.assign(Platform,{OS:original});
   jest.clearAllMocks();
 });
-test('iOS keeps its original two empty sections and inset',async()=>{
+test('iOS bridge panel no longer shows a false green clear',async()=>{
   const text=await mount('ios',<Weather/>,{});
-  expect(text.match(/All Clear!/g)).toHaveLength(2);
+  // Weather hazards can still read "All Clear"; the bridge panel must not when nothing was checked.
+  expect(text.match(/All Clear!/g)).toHaveLength(1);
+  expect(text).toContain('Clearance not verified');
   expect(text).toContain('"paddingTop":52');
 });
 test('Android missing bridge and weather checks never display green clearance',async()=>{
   const text=await mount('android',<Weather/>,{hazard_status:'error',bridge_check_succeeded:false});
   expect(text).not.toContain('All Clear!');
-  expect(text).toContain('Clearance not confirmed');
+  expect(text).toContain('Clearance not verified');
+  const title=tree.root.findAll(n=>n.props.children==='Clearance not verified')[0];
+  expect(Object.assign({},...title.props.style).color).toBe('#f59e0b');
 });
 test('Android bridge warnings work without generic trucker warnings',async()=>{
   await mount('android',<Weather/>,{bridge_clearance_alerts:[{warning:'Bridge fixture warning'}]});

@@ -291,18 +291,12 @@ export default function WeatherAlertsScreen() {
                   </TouchableOpacity>
                 );
               })
-            ) : android ? (
-              <View style={styles.noAlerts}>
-                <Text style={styles.noAlertsTitle}>
-                  {routeData.bridge_check_succeeded === true ? 'No mapped low bridges returned' : 'Clearance not confirmed'}
-                </Text>
-                <Text style={styles.noAlertsText}>Map data may be incomplete. Verify posted limits.</Text>
-              </View>
             ) : (
               <View style={styles.noAlerts}>
-                <Ionicons name="checkmark-circle" size={64} color="#22c55e" />
-                <Text style={styles.noAlertsTitle}>All Clear!</Text>
-                <Text style={styles.noAlertsText}>No bridge height warnings on your route</Text>
+                <Text style={[styles.noAlertsTitle, { color: '#f59e0b' }]}>
+                  {routeData.bridge_check_succeeded === true ? 'No mapped low bridges returned' : 'Clearance not verified'}
+                </Text>
+                <Text style={styles.noAlertsText}>Map data may be incomplete. Verify posted limits.</Text>
               </View>
             )}
           </View>

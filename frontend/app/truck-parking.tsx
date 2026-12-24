@@ -14,6 +14,7 @@ import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyPremiumError, extractResultArray } from './utils/premiumScreenErrors';
+import { useDirections } from '../lib/android/directions';
 
 interface ParkingSpot {
   name: string;
@@ -118,9 +119,9 @@ export default function TruckParkingScreen() {
     setExpandedSpots(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (spot: ParkingSpot) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${spot.latitude},${spot.longitude}`;
-    Linking.openURL(url);
+    openDirections(spot.latitude, spot.longitude);
   };
 
   const getTypeColor = (type: string) => {

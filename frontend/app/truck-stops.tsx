@@ -11,6 +11,7 @@ import { API_BASE, buildUrl } from '../lib/apiConfig';
 import InfoBanner from '../lib/components/InfoBanner';
 import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
+import { useDirections } from '../lib/android/directions';
 
 interface TruckStop {
   name: string;
@@ -106,9 +107,9 @@ export default function TruckStopsScreen() {
     setExpandedStops(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (stop: TruckStop) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${stop.latitude},${stop.longitude}`;
-    Linking.openURL(url);
+    openDirections(stop.latitude, stop.longitude);
   };
 
   const callPhone = (phone: string) => {

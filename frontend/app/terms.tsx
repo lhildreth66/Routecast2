@@ -7,7 +7,7 @@ export default function TermsOfService() {
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Terms of Service</Text>
-        <Text style={styles.updated}>Last updated: 2026-02-23</Text>
+        <Text style={styles.updated}>Last updated: 2026-12-24</Text>
 
         <Text style={styles.heading}>1. Your Agreement</Text>
         <Text style={styles.body}>
@@ -16,25 +16,57 @@ export default function TermsOfService() {
 
         <Text style={styles.heading}>2. Use of Service</Text>
         <Text style={styles.body}>
-          RouteCast provides route-based weather insights. You are responsible for safe driving decisions and complying with local laws.
+          RouteCast provides route-based weather insights and, for tall vehicles, height-aware route
+          planning and bridge-clearance information. All of it is for informational and planning
+          purposes only. You are solely responsible for safe driving decisions, for obeying all
+          posted signs and traffic laws, and for confirming that every road, bridge, and overpass on
+          your route can safely accommodate your vehicle.
         </Text>
 
-        <Text style={styles.heading}>3. Accounts</Text>
+        <Text style={styles.heading}>3. Bridge Clearance and Height-Aware Routing</Text>
+        <Text style={styles.body}>
+          RouteCast is not a substitute for verifying your own route and the posted clearance of every
+          bridge and overpass you approach. Height-aware routing and bridge-clearance data come from
+          third-party map providers and public data sources that may be incomplete, outdated, or
+          inaccurate. RouteCast cannot detect every low bridge, temporary restriction, seasonal
+          change, construction, or recently re-signed clearance, and it cannot guarantee that any
+          route is free of height, weight, length, or other restrictions.
+        </Text>
+        <Text style={styles.body}>
+          A route is never represented as "safe." When RouteCast plans a route around your vehicle
+          height, it means only that no known restriction was found in the available data — not that
+          the route is clear. Always watch for and obey posted clearance signs, and when in doubt, do
+          not proceed. If you hand off navigation to a third-party maps application, that application
+          may ignore your vehicle height and choose a different route; you are responsible for the
+          route you actually drive.
+        </Text>
+
+        <Text style={styles.heading}>4. Accounts</Text>
         <Text style={styles.body}>
           Keep your login credentials secure. You are responsible for activity under your account. We may suspend accounts for abuse.
         </Text>
 
-        <Text style={styles.heading}>4. Billing</Text>
+        <Text style={styles.heading}>5. Billing</Text>
         <Text style={styles.body}>
           Paid plans auto-renew until canceled. Fees are non-refundable except where required by law. Manage subscriptions in-app.
         </Text>
 
-        <Text style={styles.heading}>5. Disclaimers</Text>
+        <Text style={styles.heading}>6. Disclaimers and Limitation of Liability</Text>
         <Text style={styles.body}>
-          Weather data can change. RouteCast provides information "as is" without warranties. We are not liable for indirect or consequential damages.
+          RouteCast is provided "as is" and "as available," without warranties of any kind, express or
+          implied, including fitness for a particular purpose and accuracy of weather, routing, or
+          clearance data. Weather and road conditions can change at any time.
+        </Text>
+        <Text style={styles.body}>
+          To the fullest extent permitted by law, RouteCast, Hildreth Technologies LLC, and its
+          owners, affiliates, and data providers are not liable for any direct, indirect, incidental,
+          consequential, or other damages, including bridge or overpass strikes, property damage,
+          injury, death, fines, delays, or losses, arising from your use of or reliance on the
+          service. You assume all risk for your driving and route decisions. Some jurisdictions do not
+          allow certain limitations, so some of the above may not apply to you.
         </Text>
 
-        <Text style={styles.heading}>6. Contact</Text>
+        <Text style={styles.heading}>7. Contact</Text>
         <Text style={styles.body}>
           Questions about these terms? Email support@routecastweather.com.
         </Text>

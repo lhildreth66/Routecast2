@@ -1,4 +1,4 @@
-name: RouteCast Android 1.0.180 Play Internal AAB
+name: RouteCast Android 1.0.184 Play Internal AAB
 
 on:
   workflow_dispatch:
@@ -31,14 +31,19 @@ jobs:
           node - <<'NODE'
           const app = require('./app.json').expo;
           const eas = require('./eas.json');
-          if (app.android.package !== 'com.routecast.app' || app.version !== '1.0.180' || app.android.versionCode !== 252) {
-            throw new Error('Release identity differs from reviewed Android 1.0.180 / versionCode 252');
+          if (app.android.package !== 'com.routecast.app' || app.version !== '1.0.184' || app.android.versionCode !== 256) {
+            throw new Error('Release identity differs from reviewed Android 1.0.184 / versionCode 256');
           }
           if (eas.build.production.developmentClient || eas.build.production.distribution === 'internal') {
             throw new Error('Production build must be Play Store distributable');
           }
           console.log('Verified Android release identity and production build profile.');
           NODE
+      - name: Install RouteCast frontend dependencies
+        working-directory: frontend
+        run: |
+          corepack enable
+          yarn install --frozen-lockfile --ignore-engines
       - name: Build signed Play Store AAB on Expo EAS
         working-directory: frontend
         env:
