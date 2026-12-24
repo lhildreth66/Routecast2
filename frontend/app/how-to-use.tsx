@@ -72,7 +72,7 @@ const guideSections: GuideSection[] = [
       {
         name: 'Weather Alerts',
         icon: 'warning',
-        description: 'Receive NWS severe weather alerts for your route with no cap on the number of alerts you can receive. Alerts trigger when watches or warnings are active along your route path and refresh every 15 minutes.',
+        description: 'Receive NWS severe weather alerts for your route — up to 10 active alerts at a time. Alerts trigger when watches or warnings are active along your route path and refresh every 15 minutes.',
         tips: ['Red alerts = severe weather, consider delaying', 'Yellow alerts = caution, monitor conditions', 'Alerts auto-refresh every 15 minutes']
       },
       {
@@ -131,8 +131,8 @@ const guideSections: GuideSection[] = [
       {
         name: 'Bridge Height Alerts',
         icon: 'git-commit',
-        description: 'Warnings for low clearance bridges on your route. Essential for RVs and commercial trucks. Shows exact height in feet and inches.',
-        tips: ['Set your vehicle height in settings', 'Alerts show distance to bridge', 'Includes alternate route suggestions']
+        description: 'Turn on Trucker Mode and enter your vehicle height, and RouteCast plans your route around known low bridges and overpasses. If a low bridge is on your route, you get a warning showing its exact clearance against your height. Built for RVs and commercial trucks.',
+        tips: ['Turn on Trucker Mode and enter your height before searching', 'Shows the bridge clearance and how far under your vehicle it is', 'Not a guarantee — always obey posted clearance signs']
       },
       {
         name: 'Wind Warnings',
@@ -231,7 +231,9 @@ const guideSections: GuideSection[] = [
     title: 'Tractor Trailer Features',
     icon: 'bus',
     color: '#3b82f6',
-    description: 'Truck route tools including bridge height alerts, truck stop finder, weigh station locations, truck parking, truck services, and truck restriction information for weight, height, and hazmat routes.',
+    description: Platform.OS === 'android'
+      ? 'Truck route tools including bridge height alerts, truck stop finder, weigh station locations, truck parking, and truck services.'
+      : 'Truck route tools including bridge height alerts, truck stop finder, weigh station locations, truck parking, truck services, and truck restriction information for weight, height, and hazmat routes.',
     features: [
       {
         name: 'Truck Stops & Fuel',
@@ -254,8 +256,8 @@ const guideSections: GuideSection[] = [
       {
         name: 'Low Clearance Alerts',
         icon: 'alert',
-        description: 'Warnings for bridges, tunnels, and overpasses with height restrictions. Critical for preventing strikes.',
-        tips: ['Enter your trailer height', 'Shows exact clearance in ft/in', 'Alerts well in advance']
+        description: 'RouteCast plans your truck route around bridges and overpasses that are too low, using height-aware truck mapping. If a low clearance can\'t be avoided on your route, you get a red warning telling you not to drive it.',
+        tips: ['Enter your trailer height and turn on Trucker Mode', 'Shows exact clearance in ft/in against your height', 'Map data can be incomplete — verify posted signs']
       },
       {
         name: 'Truck Services',
@@ -314,6 +316,11 @@ export default function UserGuideScreen() {
   const toggleSection = (sectionId: string) => {
     setExpandedSection(expandedSection === sectionId ? null : sectionId);
   };
+
+  // Truck Restrictions is hidden on Android while its data source is unreliable, so it is also
+  // dropped from the guide there. Remove this filter to bring the feature back.
+  const shownFeatures = (section: GuideSection) =>
+    section.features.filter((f) => !(Platform.OS === 'android' && f.name === 'Truck Restrictions'));
 
   return (
     <SafeAreaView style={styles.container}>
@@ -380,7 +387,7 @@ export default function UserGuideScreen() {
             <Text style={styles.statLabel}>Boondocker Tools</Text>
           </View>
           <View style={styles.statCard}>
-            <Text style={styles.statNumber}>6</Text>
+            <Text style={styles.statNumber}>{Platform.OS === 'android' ? '5' : '6'}</Text>
             <Text style={styles.statLabel}>Trucker Tools</Text>
           </View>
           <View style={styles.statCard}>
@@ -408,7 +415,7 @@ export default function UserGuideScreen() {
                 </Text>
               </View>
               <View style={styles.expandIndicator}>
-                <Text style={styles.featureCount}>{section.features.length}</Text>
+                <Text style={styles.featureCount}>{shownFeatures(section).length}</Text>
                 <Ionicons 
                   name={expandedSection === section.id ? 'chevron-up' : 'chevron-down'} 
                   size={20} 
@@ -419,7 +426,7 @@ export default function UserGuideScreen() {
 
             {expandedSection === section.id && (
               <View style={styles.sectionExpanded}>
-                {section.features.map((feature, index) => (
+                {shownFeatures(section).map((feature, index) => (
                   <View key={index} style={styles.featureItem}>
                     <View style={[styles.featureIcon, { backgroundColor: `${section.color}15` }]}>
                       <Ionicons name={feature.icon as any} size={18} color={section.color} />
@@ -452,7 +459,7 @@ export default function UserGuideScreen() {
             <Text style={styles.notesTitle}>Important Notes</Text>
           </View>
           <View style={styles.noteItem}>
-            <Text style={styles.noteText}>• Weather alerts are capped at 10 alerts from the last 2 hours along your route</Text>
+            <Text style={styles.noteText}>• Up to 10 active weather alerts are shown per route</Text>
           </View>
           <View style={styles.noteItem}>
             <Text style={styles.noteText}>• Location services must be enabled for auto-detect features</Text>

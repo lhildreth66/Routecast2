@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -68,7 +69,11 @@ export default function TractorTrailerScreen() {
         </View>
 
         <View style={styles.categoriesContainer}>
-          {categories.map((category) => (
+          {/* Truck-Restricted Routes is hidden on Android while its data source (Overpass) is
+              unreliable. The screen and code remain; remove this filter to bring it back. */}
+          {categories
+            .filter((category) => !(Platform.OS === 'android' && category.route === '/truck-restrictions'))
+            .map((category) => (
             <TouchableOpacity
               key={category.id}
               style={[styles.categoryCard, { borderLeftColor: category.color }]}

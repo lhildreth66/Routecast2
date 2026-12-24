@@ -33,7 +33,9 @@ const FAQ_ITEMS = [
   },
   {
     q: 'What are Truck Features?',
-    a: 'Truck route tools including bridge height alerts, truck stop finder, weigh station locations, truck parking, truck services, and truck restriction information for weight, height, and hazmat routes.',
+    a: Platform.OS === 'android'
+      ? 'Truck route tools including bridge height alerts, truck stop finder, weigh station locations, truck parking, and truck services.'
+      : 'Truck route tools including bridge height alerts, truck stop finder, weigh station locations, truck parking, truck services, and truck restriction information for weight, height, and hazmat routes.',
   },
   {
     q: 'What are Boondocking Features?',
