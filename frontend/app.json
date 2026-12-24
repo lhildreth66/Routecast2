@@ -2,7 +2,7 @@
   "expo": {
     "name": "Routecast",
     "slug": "routecast2",
-    "version": "1.0.181",
+    "version": "1.0.182",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "routecast2",
@@ -32,7 +32,7 @@
     "android": {
       "package": "com.routecast.app",
       "googleServicesFile": "./android/app/google-services.json",
-      "versionCode": 253,
+      "versionCode": 254,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0a0a0a"
