@@ -12,6 +12,7 @@ import { API_BASE, buildUrl } from '../lib/apiConfig';
 import InfoBanner from '../lib/components/InfoBanner';
 import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
+import { useDirections } from '../lib/android/directions';
 
 interface TruckService {
   name: string;
@@ -106,9 +107,9 @@ export default function TruckServicesScreen() {
     setExpandedServices(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (service: TruckService) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${service.latitude},${service.longitude}`;
-    Linking.openURL(url);
+    openDirections(service.latitude, service.longitude);
   };
 
   const callPhone = (phone: string) => {

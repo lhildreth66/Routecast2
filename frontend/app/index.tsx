@@ -42,7 +42,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, usePathname, useRootNavigationState } from 'expo-router';
 import axios from 'axios';
-import { heightFt, routeFields, savedKey, mergeRoutes } from '../lib/android/home';
+import { routeFields, savedKey, needsVehicleHeight, validateVehicleHeight } from '../lib/android/home';
+import QuickAccessLabel from '../lib/android/QuickAccessLabel';
+import * as saved from '../lib/android/home';
 import { buildUrl } from '../lib/apiConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -159,6 +161,9 @@ export default function HomeScreen() {
   const [recentRoutes, setRecentRoutes] = useState<SavedRoute[]>([]);
   const [favoriteRoutes, setFavoriteRoutes] = useState<SavedRoute[]>([]);
   const [showFavorites, setShowFavorites] = useState(false);
+  // Android: exact endpoints of the saved route the user selected, or of the last route the
+  // server computed, kept only while the origin and destination text still match them.
+  const [knownEndpoints, setKnownEndpoints] = useState<{origin:string;destination:string;origin_coords:saved.Coord;destination_coords:saved.Coord}|null>(null);
   const [saveMessage, setSaveMessage] = useState('');
   
   // Autocomplete state
@@ -204,10 +209,43 @@ export default function HomeScreen() {
     return found;
   };
 
-  // Load push notification settings on mount
+  // Load push notification settings on mount. Android also reloads per account, starting from
+  // off, so one account never sees another account's alert setting.
   useEffect(() => {
+    if (android) setAlertsEnabled(false);
     loadPushSettings();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, android ? account : null]);
+
+  // Android: vehicle settings are saved per account and restored on launch and account change.
+  // Saving starts only after this account's profile has loaded, so defaults never overwrite it.
+  const profileLoadedFor = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!android) return;
+    profileLoadedFor.current = null;
+    setVehicleType('car'); setTruckerMode(false); setFeet(''); setInches('');
+    if (!account) return;
+    let active = true;
+    saved.loadVehicleProfile(AsyncStorage, account).then(({ ok, profile }) => {
+      if (!active) return;
+      setVehicleType(profile.vehicle_type); setTruckerMode(profile.trucker_mode);
+      setFeet(profile.height_feet); setInches(profile.height_inches);
+      profileLoadedFor.current = account;
+      if (!ok) setError('Saved vehicle settings could not be read. A copy was kept on the device.');
+    }).catch(err => {
+      console.log('[vehicle-profile] load failed:', err);
+      if (!active) return;
+      // Defaults are on screen; say so rather than block trips or assume silently.
+      profileLoadedFor.current = account;
+      setError('Saved vehicle settings could not be loaded. Check vehicle type, Trucker Mode and height before planning a trip.');
+    });
+    return () => { active = false; };
+  }, [android ? account : null]);
+  useEffect(() => {
+    if (!android || !account || profileLoadedFor.current !== account) return;
+    saved.saveVehicleProfile(AsyncStorage, account, {
+      vehicle_type: vehicleType, trucker_mode: truckerMode, height_feet: feet, height_inches: inches,
+    }).catch(err => console.log('[vehicle-profile] save failed:', err));
+  }, [android ? account : null, vehicleType, truckerMode, feet, inches]);
 
   const loadPushSettings = async () => {
     if (!isAuthenticated) return;
@@ -408,24 +446,64 @@ export default function HomeScreen() {
     let active = true;
     setFavoriteRoutes([]);
     setRecentRoutes([]);
+    setKnownEndpoints(null);
     if (!account || !accessToken) return;
-    const load = async (key:string) => {
-      const raw = await AsyncStorage.getItem(key);
-      const arr = JSON.parse(raw || '[]');
-      return (Array.isArray(arr) ? arr : []) as SavedRoute[];
+    const showLists = async () => {
+      const fav = await saved.loadList(AsyncStorage, 'favorite', account);
+      const rec = await saved.loadList(AsyncStorage, 'recent', account);
+      if (!active) return;
+      setFavoriteRoutes(fav.list as SavedRoute[]);
+      setRecentRoutes(rec.list.slice(0,5) as SavedRoute[]);
     };
-    load(favoriteKey).then(list=>{if(active) setFavoriteRoutes(list);}).catch(()=>{});
-    load(recentKey).then(list=>{if(active) setRecentRoutes(list.slice(0,5));}).catch(()=>{});
-    axios.get(buildUrl('routes/history'), {
-      headers:{ Authorization:'Bearer '+accessToken },timeout:8000,
-    }).then(async ({data})=>{
-      if (!Array.isArray(data) || !data.length) return;
-      const merged=mergeRoutes(await load(recentKey),data as SavedRoute[]);
-      if (active) {
-        setRecentRoutes(merged.slice(0,5));
-        await AsyncStorage.setItem(recentKey,JSON.stringify(merged));
+    const runImport = async () => {
+      try {
+        const r = await saved.importLegacy(AsyncStorage, account);
+        console.log('[saved-routes] import', r.status, r.moved);
+        await showLists();
+        if (r.unreadable.length && active) setError('Some routes saved before this update could not be read. They were left unchanged on this device.');
+      } catch (err) {
+        console.log('[saved-routes] import will be retried next launch:', err);
+        if (active) setError('Could not finish importing earlier routes. RouteCast will try again next time.');
       }
-    }).catch(()=>{ /* Device history stays usable offline. */ });
+    };
+    (async () => {
+      // Routes from before this update carry no account, so they are imported only by choice.
+      try {
+        const legacy = await saved.legacyStatus(AsyncStorage, account);
+        if (legacy.state === 'resume') await runImport();
+        else if (legacy.state === 'offer' && active) {
+          const parts = [
+            legacy.counts.recent ? legacy.counts.recent + ' recent' : '',
+            legacy.counts.favorite ? legacy.counts.favorite + ' favorite' : '',
+          ].filter(Boolean).join(' and ');
+          Alert.alert(
+            'Routes from before this update',
+            'This phone has ' + parts + ' route' + (legacy.counts.recent + legacy.counts.favorite === 1 ? '' : 's') +
+              ' saved before routes were linked to accounts. Import them into ' + (user?.email || 'this account') +
+              ' only if they are yours. Once imported, other accounts on this phone will not be offered them.',
+            [
+              { text: 'Not now', style: 'cancel' },
+              { text: "Don't import", onPress: () => { saved.declineLegacy(AsyncStorage, account).catch(() => {}); } },
+              { text: 'Import', onPress: () => { runImport(); } },
+            ],
+          );
+        }
+      } catch (err) { console.log('[saved-routes] could not check earlier routes:', err); }
+      const fav = await saved.loadList(AsyncStorage, 'favorite', account);
+      const rec = await saved.loadList(AsyncStorage, 'recent', account);
+      if (!active) return;
+      setFavoriteRoutes(fav.list as SavedRoute[]);
+      setRecentRoutes(rec.list.slice(0,5) as SavedRoute[]);
+      if (!fav.ok || !rec.ok) setError('Some saved routes on this device could not be read. A copy was kept on the device.');
+      try {
+        const {data} = await axios.get(buildUrl('routes/history'), {
+          headers:{ Authorization:'Bearer '+accessToken },timeout:8000,
+        });
+        if (!active || !Array.isArray(data) || !data.length) return;
+        const merged = await saved.mergeServerHistory(AsyncStorage, account, data);
+        if (active) setRecentRoutes(merged.slice(0,5) as SavedRoute[]);
+      } catch { /* Device history stays usable offline. */ }
+    })();
     return ()=>{active=false;};
   }, [account,android ? accessToken : null]);
 
@@ -612,8 +690,20 @@ export default function HomeScreen() {
     } catch { /* corrupt storage – silently ignore */ }
   };
 
-  const saveToLocalRecents = async (org: string, dest: string, stps: StopPoint[]) => {
+  const saveToLocalRecents = async (org: string, dest: string, stps: StopPoint[], geometry?: unknown) => {
     if (android && !account) return;
+    if (android && account) {
+      const ends = saved.endpointsFromGeometry(geometry);
+      if (ends) setKnownEndpoints({ origin: org, destination: dest, ...ends });
+      try {
+        const next = await saved.addRoute(AsyncStorage, 'recent', account, {
+          id: String(Date.now()), origin: org, destination: dest, stops: stps,
+          is_favorite: false, created_at: new Date().toISOString(), ...(ends || {}),
+        });
+        setRecentRoutes(next.slice(0, 5) as SavedRoute[]);
+      } catch (err) { console.log('[saved-routes] recent not saved:', err); }
+      return;
+    }
     try {
       const raw = await AsyncStorage.getItem(recentKey);
       const existing: SavedRoute[] = raw ? JSON.parse(raw) : [];
@@ -662,11 +752,20 @@ export default function HomeScreen() {
       setError('Please enter both origin and destination');
       return;
     }
-    const measured = heightFt(feet,inches);
-    if (android && truckerMode && measured === null) {
-      setError('Enter measured height in whole feet and inches below 12. Enter 0 for no extra inches.');
+    // Android: never send a trip with default vehicle settings before this account's saved
+    // profile has loaded (that would silently plan a car trip for a truck or RV).
+    if (android && account && profileLoadedFor.current !== account) {
+      setError('Loading your vehicle settings. Try again in a moment.');
       return;
     }
+    // Android: Trucker Mode and RV trips require a valid measured height. Nothing is assumed.
+    const heightNeeded = android && needsVehicleHeight(truckerMode, vehicleType);
+    const heightCheck = heightNeeded ? validateVehicleHeight(feet, inches) : null;
+    if (heightCheck && !heightCheck.ok) {
+      setError(heightCheck.message);
+      return;
+    }
+    const measured = heightCheck && heightCheck.ok ? heightCheck.ft : null;
     if (!hasUsableOrigin(origin, originIsCurrentLocation, originCoords)) {
       setError('Current location is not available. Try "Use My Current Location" again, or enter a starting address.');
       return;
@@ -687,8 +786,10 @@ export default function HomeScreen() {
         stops: stops,
         vehicle_type: vehicleType,
         trucker_mode: truckerMode,
-        vehicle_height_ft: truckerMode ? (android ? measured : parseFloat(vehicleHeight) || 13.6) : null,
+        vehicle_height_ft: android ? measured : (truckerMode ? parseFloat(vehicleHeight) || 13.6 : null),
       };
+      // Android RV trips ask the server for the bridge check that Trucker Mode already gets.
+      if (android && vehicleType === 'rv') requestData.bridge_height_alerts_enabled = true;
 
       const savedPushToken = await AsyncStorage.getItem('expoPushToken');
       const hasSavedPushToken = !!savedPushToken;
@@ -718,6 +819,13 @@ export default function HomeScreen() {
       // was given for routing, so the Current-Location navigation handoff (route.tsx's
       // isCurrentLocationOrigin, added in 976a3af6) needs this literal sentinel, not lat/lng.
       routeData = applyCurrentLocationSentinel(routeData, originIsCurrentLocation);
+      if (android) {
+        // The route screen needs the height this trip was checked for (clearance warnings).
+        routeData = { ...routeData, client_vehicle: {
+          height_ft: typeof requestData.vehicle_height_ft === 'number' ? requestData.vehicle_height_ft : null,
+          trucker_mode: !!truckerMode, vehicle_type: vehicleType,
+        } };
+      }
 
       // Follow-up call: fetch NWS hazard alerts (deferred from the main route call)
       const routeId = routeData?.id;
@@ -773,7 +881,7 @@ export default function HomeScreen() {
       // Current Location trips are never saved here — re-selecting a stale "Current Location"
       // recent later wouldn't have fresh coordinates to actually route from.
       if (!originIsCurrentLocation) {
-        await saveToLocalRecents(origin.trim(), destination.trim(), stops);
+        await saveToLocalRecents(origin.trim(), destination.trim(), stops, routeData?.route_geometry);
       }
 
       router.push({
@@ -804,6 +912,7 @@ export default function HomeScreen() {
       setOrigin(fields.origin);
       setDestination(fields.destination);
       setStops(fields.stops);
+      setKnownEndpoints(saved.selectSaved(route)?.endpoints ?? null);
       setShowOriginSuggestions(false);
       setShowDestSuggestions(false);
       setError('');
@@ -827,6 +936,23 @@ export default function HomeScreen() {
       return;
     }
     if (android && !account) return setError('Sign in before saving a favorite.');
+    if (android && account) {
+      const o = origin.trim(), d = destination.trim();
+      const ends = knownEndpoints && saved.textKey(knownEndpoints.origin) === saved.textKey(o) &&
+        saved.textKey(knownEndpoints.destination) === saved.textKey(d)
+        ? { origin_coords: knownEndpoints.origin_coords, destination_coords: knownEndpoints.destination_coords } : {};
+      try {
+        const next = await saved.addRoute(AsyncStorage, 'favorite', account, {
+          id: String(Date.now()), origin: o, destination: d, stops,
+          is_favorite: true, created_at: new Date().toISOString(), ...ends,
+        });
+        setFavoriteRoutes(next as SavedRoute[]);
+        setError('');
+        setShowFavorites(true);
+        Alert.alert('Favorite saved','Saved on this device for your account.');
+      } catch { setError('Could not save this favorite on the device.'); }
+      return; // The shared favorites endpoint has no account filter.
+    }
     const newFav: SavedRoute = {
       id: String(Date.now()),
       origin: origin.trim(),
@@ -863,7 +989,28 @@ export default function HomeScreen() {
     }
   };
 
+  const removeSaved = async (kind: saved.Kind, id: string) => {
+    if (!account) return;
+    try {
+      const next = await saved.removeRoute(AsyncStorage, kind, account, id);
+      if (kind === 'favorite') setFavoriteRoutes(next as SavedRoute[]);
+      else setRecentRoutes(next.slice(0, 5) as SavedRoute[]);
+    } catch { setError(kind === 'favorite' ? 'Could not remove this favorite.' : 'Could not remove this recent route.'); }
+  };
+
+  const clearRecents = () => {
+    if (!account) return;
+    Alert.alert('Clear recent routes?', 'This removes recent routes saved on this device for your account.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: async () => {
+        try { setRecentRoutes(await saved.clearRoutes(AsyncStorage, 'recent', account) as SavedRoute[]); }
+        catch { setError('Could not clear recent routes.'); }
+      } },
+    ]);
+  };
+
   const removeFavorite = async (id: string) => {
+    if (android) return removeSaved('favorite', id);
     // Optimistic local remove first
     try {
       const raw = await AsyncStorage.getItem(favoriteKey);
@@ -1416,8 +1563,8 @@ export default function HomeScreen() {
                 />
               </View>
 
-              {/* Vehicle Height Input - shows when Trucker Mode is on */}
-              {truckerMode && (
+              {/* Vehicle Height Input - Trucker Mode, and on Android also RV trips */}
+              {(truckerMode || (android && vehicleType === 'rv')) && (
                 <View style={styles.vehicleHeightContainer}>
                   <View style={styles.vehicleHeightRow}>
                     <Ionicons name="resize-outline" size={20} color="#f59e0b" />
@@ -1439,7 +1586,9 @@ export default function HomeScreen() {
                     />
                     <Text style={styles.vehicleHeightUnit}>feet</Text>
                   </View>}
-                  <Text style={styles.vehicleHeightHint}>Enter total height for bridge clearance alerts</Text>
+                  <Text style={styles.vehicleHeightHint}>{android
+                    ? 'Required. Measured total height including roof units, 6 to 16 ft.'
+                    : 'Enter total height for bridge clearance alerts'}</Text>
                 </View>
               )}
 
@@ -1543,7 +1692,7 @@ export default function HomeScreen() {
                     <View style={styles.quickAccessIconCircle}>
                       <Ionicons name="bonfire" size={22} color="#10b981" />
                     </View>
-                    <Text style={styles.quickAccessText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>Boondockers</Text>
+                    <QuickAccessLabel style={styles.quickAccessText}>Boondockers</QuickAccessLabel>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.quickAccessBtn}
@@ -1590,6 +1739,12 @@ export default function HomeScreen() {
 
             {/* Routes List */}
             <View style={styles.routesSection}>
+              {android && !showFavorites && recentRoutes.length > 0 && (
+                <TouchableOpacity onPress={clearRecents} accessibilityRole="button"
+                  style={{alignSelf:'flex-end',paddingVertical:8,paddingHorizontal:4}}>
+                  <Text style={{color:'#9ca3af',fontWeight:'600'}}>Clear recent routes</Text>
+                </TouchableOpacity>
+              )}
               {(showFavorites ? favoriteRoutes : recentRoutes).length === 0 ? (
                 <View style={styles.emptyState}>
                   <Ionicons 
@@ -1632,8 +1787,15 @@ export default function HomeScreen() {
                         </View>
                       </View>
                     </View>
-                    {showFavorites ? (
-                      <TouchableOpacity onPress={() => removeFavorite(route.id)}>
+                    {android && !showFavorites ? (
+                      <TouchableOpacity onPress={() => removeSaved('recent', route.id)}
+                        accessibilityRole="button" accessibilityLabel="Remove recent route"
+                        hitSlop={{top:12,bottom:12,left:12,right:12}}>
+                        <Ionicons name="close-circle-outline" size={22} color="#9ca3af" />
+                      </TouchableOpacity>
+                    ) : showFavorites ? (
+                      <TouchableOpacity onPress={() => removeFavorite(route.id)}
+                        accessibilityRole="button" accessibilityLabel="Remove favorite">
                         <Ionicons name="heart-dislike" size={20} color="#ef4444" />
                       </TouchableOpacity>
                     ) : (

@@ -20,6 +20,10 @@
  */
 
 import { todayHours, shortLabel } from '../lib/android/sunWind';
+import {
+  INVERTER_EFF as ANDROID_INVERTER_EFF, SYSTEM_LOSS as ANDROID_SYSTEM_LOSS, FRIDGE_DUTY, BATTERY_VOLTS, DEFAULT_AC,
+  dailyLoads, dutyFromPercent, bankOf, solarWh, runtimeDays, upgrades, measuredOr, numberOrZero,
+} from '../lib/android/solarCalc';
 import AndroidGpsText from '../lib/components/AndroidGpsText';
 import { Platform } from 'react-native';
 import React, { useState, useMemo, useCallback } from 'react';
@@ -53,6 +57,10 @@ interface Appliance {
   hourStr: string;
   minStr: string;
   enabled: boolean;
+  /** Android only: runs through the inverter (AC) or straight from the battery (DC). */
+  ac?: boolean;
+  /** Android only: fridge compressor run time, percent. */
+  dutyStr?: string;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -201,7 +209,15 @@ export default function SolarForecastScreen() {
   const [numPanels,  setNumPanels]  = useState('2');
 
   // ── Appliances ────────────────────────────────────────────────────────────
-  const [appliances, setAppliances] = useState<Appliance[]>(DEFAULT_APPLIANCES);
+  const [appliances, setAppliances] = useState<Appliance[]>(() => android
+    ? DEFAULT_APPLIANCES.map(a => ({ ...a, ac: DEFAULT_AC[a.id] ?? true,
+        ...(a.id === 'fridge' ? { dutyStr: String(FRIDGE_DUTY * 100) } : {}) }))
+    : DEFAULT_APPLIANCES);
+
+  // ── Android: battery wiring and measured values ───────────────────────────
+  const [battVolts,     setBattVolts]     = useState<number>(12);
+  const [measuredUse,   setMeasuredUse]   = useState('');
+  const [measuredSolar, setMeasuredSolar] = useState('');
 
   // ── Results ───────────────────────────────────────────────────────────────
   const [showResults,  setShowResults]  = useState(false);
@@ -223,33 +239,33 @@ export default function SolarForecastScreen() {
 
   // ── Computed values ───────────────────────────────────────────────────────
 
-  const totalBattWh = useMemo(
+  let totalBattWh = useMemo(
     () => (parseInt(numBatt) || 0) * (num(ahPerBatt)) * voltage,
     [numBatt, ahPerBatt, voltage],
   );
 
-  const usableBattWh = useMemo(
+  let usableBattWh = useMemo(
     () => totalBattWh * dod * INVERTER_EFF,
     [totalBattWh, dod],
   );
 
-  const usableBattAh = voltage > 0 ? usableBattWh / voltage : 0;
+  let usableBattAh = voltage > 0 ? usableBattWh / voltage : 0;
 
   // Capacity after DoD only, before inverter losses — for breakdown display
-  const preinvBattWh = useMemo(() => totalBattWh * dod, [totalBattWh, dod]);
-  const preinvBattAh = voltage > 0 ? preinvBattWh / voltage : 0;
+  let preinvBattWh = useMemo(() => totalBattWh * dod, [totalBattWh, dod]);
+  let preinvBattAh = voltage > 0 ? preinvBattWh / voltage : 0;
 
   const arrayWatts = useMemo(
     () => (parseInt(panelWatts) || 0) * (parseInt(numPanels) || 0),
     [panelWatts, numPanels],
   );
 
-  const dailyUsageWh = useMemo(
+  let dailyUsageWh = useMemo(
     () => appliances.filter(a => a.enabled).reduce((s, a) => s + appWh(a), 0),
     [appliances],
   );
 
-  const dailyUsageAh = voltage > 0 ? dailyUsageWh / voltage : 0;
+  let dailyUsageAh = voltage > 0 ? dailyUsageWh / voltage : 0;
 
   // Peak sun hours: backend value (clamped 1–8); local estimate; or 4.5 default
   const psh = useMemo(() => {
@@ -259,36 +275,78 @@ export default function SolarForecastScreen() {
     return 4.5;
   }, [peakSunHours, lat]);
 
-  const solarWhDay    = arrayWatts * psh * SYSTEM_LOSS;
-  const batteryDays   = dailyUsageWh > 0 ? usableBattWh / dailyUsageWh : Infinity;
-  const batteryHours  = batteryDays * 24;
-  const netWh         = solarWhDay - dailyUsageWh;
-  const coverageRatio = dailyUsageWh > 0 ? solarWhDay / dailyUsageWh : 1;
+  let solarWhDay    = arrayWatts * psh * SYSTEM_LOSS;
+  let batteryDays   = dailyUsageWh > 0 ? usableBattWh / dailyUsageWh : Infinity;
+  let batteryHours  = batteryDays * 24;
+  let netWh         = solarWhDay - dailyUsageWh;
+  let coverageRatio = dailyUsageWh > 0 ? solarWhDay / dailyUsageWh : 1;
 
-  const panelWattsNum  = parseInt(panelWatts) || 200;
-  const ahPerBattNum   = num(ahPerBatt) || 100;
+  let panelWattsNum  = parseInt(panelWatts) || 200;
+  let ahPerBattNum   = num(ahPerBatt) || 100;
 
-  const panelsNeeded =
+  let panelsNeeded =
     dailyUsageWh > 0
       ? Math.ceil(dailyUsageWh / Math.max(0.01, panelWattsNum * psh * SYSTEM_LOSS))
       : 0;
 
-  const batt2DaysNeeded =
+  let batt2DaysNeeded =
     dailyUsageWh > 0
       ? Math.ceil((dailyUsageWh * 2) / Math.max(0.01, ahPerBattNum * voltage * dod * INVERTER_EFF))
       : 0;
 
-  const extraWattsNeeded = netWh < 0 && psh > 0
+  let extraWattsNeeded = netWh < 0 && psh > 0
     ? Math.ceil(-netWh / (psh * SYSTEM_LOSS))
     : 0;
+
+  // ── Android corrections ───────────────────────────────────────────────────
+  // Inverter loss applies to AC loads only. Bank capacity comes from how the
+  // batteries are wired. A value the user measured replaces the estimate.
+  const androidLoads = appliances.filter(a => a.enabled).map(a => ({
+    watts: num(a.wattStr), hours: num(a.hourStr), minutes: num(a.minStr), ac: !!a.ac,
+    duty: a.id === 'fridge' ? dutyFromPercent(a.dutyStr ?? '') : undefined,
+  }));
+  const dutyInvalid = androidLoads.some(l => l.duty !== undefined && !Number.isFinite(l.duty));
+  const loadSplit = dailyLoads(dutyInvalid ? [] : androidLoads);
+  const bank = bankOf(parseInt(numBatt) || 0, numberOrZero(ahPerBatt), battVolts, voltage);
+  const use = measuredOr(measuredUse, loadSplit.drawWh);
+  const harvest = measuredOr(measuredSolar, solarWh(arrayWatts, psh));
+  const androidError = !bank.ok ? bank.error : dutyInvalid ? 'Enter the fridge run time as a percent from 1 to 100.' : '';
+  let withSunDays: number | null = null;
+  let panelsToAdd = 0;
+  if (android) {
+    totalBattWh   = bank.ok ? bank.totalWh : 0;
+    preinvBattWh  = usableBattWh = totalBattWh * dod;
+    preinvBattAh  = usableBattAh = voltage > 0 ? usableBattWh / voltage : 0;
+    dailyUsageWh  = use.value;
+    dailyUsageAh  = voltage > 0 ? dailyUsageWh / voltage : 0;
+    solarWhDay    = harvest.value;
+    const run     = runtimeDays(usableBattWh, dailyUsageWh, solarWhDay);
+    batteryDays   = run.noSun;
+    batteryHours  = batteryDays * 24;
+    withSunDays   = run.withSun;
+    netWh         = solarWhDay - dailyUsageWh;
+    coverageRatio = dailyUsageWh > 0 ? solarWhDay / dailyUsageWh : 1;
+    panelWattsNum = numberOrZero(panelWatts);
+    ahPerBattNum  = numberOrZero(ahPerBatt);
+    const up = upgrades({ drawWh: dailyUsageWh, solarWhDay, sunHours: psh, panelWatts: panelWattsNum,
+      panels: parseInt(numPanels) || 0, series: bank.ok ? bank.series : 1, batteryVolts: battVolts,
+      ahEach: ahPerBattNum, dod, count: parseInt(numBatt) || 0 });
+    panelsNeeded     = up.panelsNeeded ?? 0;
+    batt2DaysNeeded  = up.batteriesFor2Days;
+    extraWattsNeeded = up.extraWatts;
+    panelsToAdd      = up.panelsToAdd;
+  }
 
   // ── Appliance handlers ────────────────────────────────────────────────────
 
   const toggleAppliance = useCallback((id: string) =>
     setAppliances(prev => prev.map(a => a.id === id ? { ...a, enabled: !a.enabled } : a)), []);
 
-  const updateAppliance = useCallback((id: string, field: 'wattStr' | 'hourStr' | 'minStr', val: string) =>
+  const updateAppliance = useCallback((id: string, field: 'wattStr' | 'hourStr' | 'minStr' | 'dutyStr', val: string) =>
     setAppliances(prev => prev.map(a => a.id === id ? { ...a, [field]: val } : a)), []);
+
+  const setApplianceAc = useCallback((id: string, ac: boolean) =>
+    setAppliances(prev => prev.map(a => a.id === id ? { ...a, ac } : a)), []);
 
   // ── Calculate ─────────────────────────────────────────────────────────────
 
@@ -450,6 +508,20 @@ export default function SolarForecastScreen() {
             ))}
           </View>
 
+          {android && (
+            <>
+              <Text style={styles.fieldLabel}>Each battery</Text>
+              <View style={styles.chipRow}>
+                {BATTERY_VOLTS.map(v => (
+                  <TouchableOpacity key={v} style={[styles.chip, battVolts === v && styles.chipActive]}
+                    onPress={() => setBattVolts(v)} accessibilityLabel={`Each battery ${v} volts`}>
+                    <Text style={[styles.chipText, battVolts === v && styles.chipTextActive]}>{v}V</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
+
           <View style={styles.rowGrid}>
             <View style={styles.halfCol}>
               <Text style={styles.fieldLabel}>Batteries</Text>
@@ -479,7 +551,24 @@ export default function SolarForecastScreen() {
               : 'Lead-based: discharge deeper than 50% shortens cycle life.'}
           </Text>
 
-          {totalBattWh > 0 && (
+          {android && (bank.ok ? (
+            <Text style={styles.hint}>
+              Wiring: {bank.series} in series{bank.parallel > 1 ? ` × ${bank.parallel} parallel strings` : ''}
+              {' '}= {voltage} V, {fmt(bank.bankAh)} Ah bank.
+            </Text>
+          ) : (
+            <Text style={[styles.hint, { color: '#f87171' }]}>{bank.error}</Text>
+          ))}
+
+          {android && totalBattWh > 0 && (
+            <View style={styles.summaryChip}>
+              <Text style={styles.summaryText}>
+                Total: {fmt(totalBattWh)} Wh{'  ·  '}Usable at {(dod * 100).toFixed(0)}% DoD: {fmt(usableBattWh)} Wh / {fmt(usableBattAh, 1)} Ah
+              </Text>
+            </View>
+          )}
+
+          {!android && totalBattWh > 0 && (
             <View style={styles.summaryChip}>
               <Text style={styles.summaryText}>
                 Total: {fmt(totalBattWh)} Wh
@@ -529,7 +618,8 @@ export default function SolarForecastScreen() {
           {appliances.map(a => {
             const wh = appWh(a);
             return (
-              <View key={a.id} style={[styles.appRow, !a.enabled && styles.appRowOff]}>
+              <React.Fragment key={a.id}>
+              <View style={[styles.appRow, !a.enabled && styles.appRowOff]}>
                 {/* Toggle + label */}
                 <View style={styles.appRowLeft}>
                   <Toggle value={a.enabled} onToggle={() => toggleAppliance(a.id)} />
@@ -560,13 +650,69 @@ export default function SolarForecastScreen() {
                   editable={a.enabled}
                 />
                 <Text style={[styles.appWh, !a.enabled && { color: '#52525b' }]}>
-                  {a.enabled ? fmt(wh) : '—'}
+                  {a.enabled ? fmt(android && a.id === 'fridge' ? wh * (dutyFromPercent(a.dutyStr ?? '') || 0) : wh) : '—'}
                 </Text>
               </View>
+              {android && a.enabled && (
+                <View style={[styles.chipRow, { alignItems: 'center', marginTop: -2, marginBottom: 6 }]}>
+                  {([['DC', false], ['AC', true]] as const).map(([label, ac]) => (
+                    <TouchableOpacity key={label} style={[styles.chip, !!a.ac === ac && styles.chipActive]}
+                      onPress={() => setApplianceAc(a.id, ac)}
+                      accessibilityLabel={`${shortLabel(a.id, a.label)} ${label === 'AC' ? 'AC through inverter' : 'DC from battery'}`}>
+                      <Text style={[styles.chipText, !!a.ac === ac && styles.chipTextActive]}>
+                        {label === 'AC' ? 'AC (inverter)' : 'DC'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                  {a.id === 'fridge' && (
+                    <>
+                      <Text style={styles.hint}>Runs</Text>
+                      <TextInput style={styles.appInput} value={a.dutyStr ?? ''} keyboardType="numeric"
+                        accessibilityLabel="Fridge run time percent"
+                        onChangeText={v => updateAppliance(a.id, 'dutyStr', v)} />
+                      <Text style={styles.hint}>% of the time</Text>
+                    </>
+                  )}
+                </View>
+              )}
+              </React.Fragment>
             );
           })}
 
-          {dailyUsageWh > 0 && (
+          {android && (
+            <>
+              {appliances.some(a => a.id === 'fridge' && a.enabled) && (
+                <Text style={styles.hint}>
+                  Fridge: enter its running watts. The run time is an estimate ({FRIDGE_DUTY * 100}% by default); use your fridge's rated or measured daily use if you have it.
+                </Text>
+              )}
+              {dutyInvalid ? (
+                <Text style={[styles.hint, { color: '#f87171' }]}>Enter the fridge run time as a percent from 1 to 100.</Text>
+              ) : loadSplit.drawWh > 0 && (
+                <View style={[styles.summaryChip, { marginTop: 12 }]}>
+                  <Text style={styles.summaryText}>
+                    Estimated battery use: {fmt(loadSplit.drawWh)} Wh/day {'\u00b7'} DC {fmt(loadSplit.dcWh)} Wh + AC {fmt(loadSplit.acWh)} Wh
+                    {loadSplit.acWh > 0 ? ` + ${fmt(loadSplit.inverterLossWh)} Wh inverter loss` : ''}
+                  </Text>
+                </View>
+              )}
+              <Text style={styles.fieldLabel}>Measured values (optional)</Text>
+              <View style={styles.rowGrid}>
+                <View style={styles.halfCol}>
+                  <Text style={styles.hint}>Daily use from a battery monitor (Wh)</Text>
+                  <TextInput style={styles.input} value={measuredUse} onChangeText={setMeasuredUse}
+                    keyboardType="numeric" accessibilityLabel="Measured daily use in watt-hours" />
+                </View>
+                <View style={styles.halfCol}>
+                  <Text style={styles.hint}>Daily solar from a charge controller (Wh)</Text>
+                  <TextInput style={styles.input} value={measuredSolar} onChangeText={setMeasuredSolar}
+                    keyboardType="numeric" accessibilityLabel="Measured daily solar in watt-hours" />
+                </View>
+              </View>
+            </>
+          )}
+
+          {!android && dailyUsageWh > 0 && (
             <View style={[styles.summaryChip, { marginTop: 12 }]}>
               <Text style={styles.summaryText}>
                 Daily load: {fmt(dailyUsageWh)} Wh/day {'\u00b7'} {fmt(dailyUsageAh, 1)} Ah/day @ {voltage}V
@@ -625,13 +771,21 @@ export default function SolarForecastScreen() {
               </View>
             )}
 
+            {android && !!androidError && (
+              <View style={styles.noticeBanner}>
+                <Ionicons name="alert-circle" size={16} color="#f87171" />
+                <Text style={styles.noticeText}>{androidError} Results are hidden until this is fixed.</Text>
+              </View>
+            )}
+
+            {!(android && androidError) && <>
             {/* 4-metric grid */}
             <View style={styles.metricsGrid}>
               <View style={styles.metricCard}>
                 <Text style={styles.metricLabel}>Daily Usage</Text>
                 <Text style={styles.metricValue}>{fmt(dailyUsageWh)}</Text>
                 <Text style={styles.metricUnit}>Wh/day</Text>
-                <Text style={styles.metricSub}>{fmt(dailyUsageAh, 1)} Ah/day</Text>
+                <Text style={styles.metricSub}>{fmt(dailyUsageAh, 1)} Ah/day{android ? (use.measured ? ' · Measured' : ' · Estimated') : ''}</Text>
               </View>
               <View style={styles.metricCard}>
                 <Text style={styles.metricLabel}>Usable Battery</Text>
@@ -654,7 +808,7 @@ export default function SolarForecastScreen() {
                 <Text style={styles.metricLabel}>Solar Production</Text>
                 <Text style={[styles.metricValue, { color: ACCENT }]}>{fmt(solarWhDay)}</Text>
                 <Text style={styles.metricUnit}>Wh/day</Text>
-                <Text style={styles.metricSub}>{psh.toFixed(1)} peak sun hrs</Text>
+                <Text style={styles.metricSub}>{android && harvest.measured ? 'Measured' : `${psh.toFixed(1)} peak sun hrs${android ? ' · Clear-sky estimate' : ''}`}</Text>
               </View>
             </View>
 
@@ -670,12 +824,18 @@ export default function SolarForecastScreen() {
                   <Text style={styles.battBreakLabel}>After {(dod * 100).toFixed(0)}% DoD</Text>
                   <Text style={styles.battBreakVal}>{fmt(preinvBattWh)} Wh{' · '}{fmt(preinvBattAh, 1)} Ah @ {voltage}V</Text>
                 </View>
+                {android ? (
+                  <Text style={styles.battBreakLabel}>
+                    Inverter loss is counted in daily use for AC loads only, not taken off the battery.
+                  </Text>
+                ) : (
                 <View style={styles.battBreakRow}>
                   <Text style={styles.battBreakLabel}>Inverter loss ({((1 - INVERTER_EFF) * 100).toFixed(0)}% at {(INVERTER_EFF * 100).toFixed(0)}% eff.)</Text>
                   <Text style={[styles.battBreakVal, { color: '#f87171' }]}>{'−'}{fmt(preinvBattWh - usableBattWh)} Wh</Text>
                 </View>
+                )}
                 <View style={[styles.battBreakRow, styles.battBreakTotalRow]}>
-                  <Text style={styles.battBreakLabelBold}>Effective AC capacity</Text>
+                  <Text style={styles.battBreakLabelBold}>{android ? 'Usable capacity' : 'Effective AC capacity'}</Text>
                   <Text style={[styles.battBreakVal, { color: '#4ade80', fontWeight: '700' }]}>{fmt(usableBattWh)} Wh{' · '}{fmt(usableBattAh, 1)} Ah</Text>
                 </View>
               </View>
@@ -701,15 +861,57 @@ export default function SolarForecastScreen() {
                     ? ('Surplus: +' + fmt(netWh) + ' Wh/day')
                     : ('Deficit: ' + fmtN(netWh) + ' Wh/day')}
                 </Text>
+                {android && (
+                  <Text style={styles.hint}>
+                    {withSunDays === null
+                      ? 'Modeled solar covers the daily use above. Clouds, shade and battery age reduce this.'
+                      : `With this solar, the usable battery lasts about ${fmt(withSunDays, 1)} days before it reaches the ${(dod * 100).toFixed(0)}% DoD limit.`}
+                  </Text>
+                )}
               </View>
             )}
 
             {/* Recommendations */}
             <View style={styles.recoCard}>
               <Text style={styles.recoTitle}>{'💡'} Recommendations</Text>
-              {android && psh === 0 ? (
-                <Text style={styles.recoText}>No modeled solar production for this date. Panel sizing is unavailable.</Text>
-              ) : dailyUsageWh > 0 ? (
+              {android && dailyUsageWh > 0 ? (
+                <>
+                  {psh === 0 ? (
+                    <Text style={styles.recoText}>No modeled solar production for this date. Panel sizing is unavailable.</Text>
+                  ) : !(panelWattsNum > 0) ? (
+                    <Text style={styles.recoText}>Enter the watts per panel to see panel sizing.</Text>
+                  ) : (
+                    <>
+                      {netWh < 0 && (
+                        <View style={styles.recoRow}>
+                          <Text style={styles.recoText}>
+                            {'☀️ '}To match daily use on a clear day, add about {extraWattsNeeded} W of solar
+                            ({panelsToAdd} × {panelWattsNum} W panel{panelsToAdd !== 1 ? 's' : ''}) or use {fmt(-netWh)} Wh/day less.
+                          </Text>
+                        </View>
+                      )}
+                      <View style={styles.recoRow}>
+                        <Text style={styles.recoText}>
+                          {'⚡ '}Clear-day estimate: {panelsNeeded} × {panelWattsNum} W panel{panelsNeeded !== 1 ? 's' : ''} cover{panelsNeeded === 1 ? 's' : ''} {fmt(dailyUsageWh)} Wh/day
+                          {panelsNeeded <= (parseInt(numPanels) || 0) ? ' (you have enough)' : ` (you have ${numPanels})`}.
+                        </Text>
+                      </View>
+                    </>
+                  )}
+                  {bank.ok && ahPerBattNum > 0 && (
+                    <View style={styles.recoRow}>
+                      <Text style={styles.recoText}>
+                        {'🔋 '}For 2 days without sun: {batt2DaysNeeded} × {battVolts} V {fmt(ahPerBattNum)} Ah batteries
+                        {bank.series > 1 ? ` (${batt2DaysNeeded / bank.series} strings of ${bank.series} in series)` : ''}
+                        {batt2DaysNeeded <= (parseInt(numBatt) || 0) ? ' (you have enough)' : ` (you have ${numBatt})`}.
+                      </Text>
+                    </View>
+                  )}
+                  <Text style={styles.hint}>
+                    These sizes are estimates. Cloudy days, shade, cold and battery age need more margin.
+                  </Text>
+                </>
+              ) : !android && dailyUsageWh > 0 ? (
                 <>
                   {netWh < 0 && (
                     <View style={styles.recoRow}>
@@ -761,6 +963,7 @@ export default function SolarForecastScreen() {
                 </Text>
               )}
             </View>
+            </>}
 
             {/* Assumptions */}
             <TouchableOpacity onPress={() => setShowAssumptions(v => !v)} style={styles.assumptionsToggle}>
@@ -768,7 +971,25 @@ export default function SolarForecastScreen() {
                 {showAssumptions ? '\u25b2' : '\u25bc'} Assumptions {'&'} methodology
               </Text>
             </TouchableOpacity>
-            {showAssumptions && (
+            {showAssumptions && android && (
+              <View style={styles.assumptionsBox}>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>Sun hours ({psh.toFixed(1)} hrs):</Text>
+                  {lat ? ' Clear-sky estimate from latitude and date. Clouds and shade are not included.' : ' Default without a selected location.'}</Text>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>Solar losses ({((1 - ANDROID_SYSTEM_LOSS) * 100).toFixed(0)}%):</Text>
+                  {' '}Wiring, charge controller, heat and dust. {(ANDROID_SYSTEM_LOSS * 100).toFixed(0)}% of rated panel output reaches the battery.</Text>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>Inverter ({(ANDROID_INVERTER_EFF * 100).toFixed(0)}% efficient):</Text>
+                  {' '}Applied only to loads marked AC. DC loads draw from the battery directly. Inverter standby draw is not included.</Text>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>Battery bank:</Text>
+                  {' '}Capacity is each battery's voltage × amp-hours × number of batteries. Series wiring raises voltage; parallel strings add amp-hours.</Text>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>DoD ({(dod * 100).toFixed(0)}%):</Text>
+                  {' '}Runtime stops at this depth of discharge.</Text>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>Fridge:</Text>
+                  {' '}Running watts × the run-time percent you entered. Hot weather and frequent opening raise it.</Text>
+                <Text style={styles.assumptionsText}>{'• '}<Text style={{ fontWeight: '700' }}>Measured vs estimated:</Text>
+                  {' '}Daily use is {use.measured ? 'measured (from your battery monitor)' : 'estimated from the appliance list'}. Solar is {harvest.measured ? 'measured (from your charge controller)' : 'a clear-sky estimate'}.</Text>
+              </View>
+            )}
+            {showAssumptions && !android && (
               <View style={styles.assumptionsBox}>
                 <Text style={styles.assumptionsText}>
                   {'• '}<Text style={{ fontWeight: '700' }}>Peak sun hours ({psh.toFixed(1)} hrs):</Text>

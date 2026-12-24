@@ -59,8 +59,7 @@ function Lookup({lat,lon}:{lat:string;lon:string}) {
         <Text style={s.note}>Site proximity cannot predict bars. Check your selected location on a carrier or FCC map for modeled outdoor coverage. Enter the location on the map.</Text>
         <Button label={'Open '+carrier+' coverage map'} onPress={()=>open(carriers[carrier])}/>
         <Button label="Compare carriers on the FCC map" onPress={()=>open('https://broadbandmap.fcc.gov/home')}/>
-      </>}
+      </>
     </View>
-
   </>;
 }

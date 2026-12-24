@@ -10,6 +10,7 @@ import { useLocationSearch } from '../lib/useLocationSearch';
 import LocationSearchBox from '../lib/components/LocationSearchBox';
 import { useAuth } from '../contexts/AuthContext';
 import { classifyLastChanceError, extractSupplies } from './utils/lastChanceErrors';
+import { useDirections } from '../lib/android/directions';
 
 interface SupplyPoint {
   name: string;
@@ -101,9 +102,9 @@ export default function LastChanceScreen() {
     setExpandedSupplies(newExpanded);
   };
 
+  const openDirections = useDirections();
   const openInMaps = (supply: SupplyPoint) => {
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${supply.latitude},${supply.longitude}`;
-    Linking.openURL(url);
+    openDirections(supply.latitude, supply.longitude);
   };
 
   const callPhone = (phone: string) => {
