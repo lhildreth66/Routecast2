@@ -33,6 +33,7 @@ from bridge_database import get_bridge_warnings, get_bridge_warnings_near_route
 # error can never be mistaken for a confirmed "zero restrictions found" result (see
 # BRIDGE_CHECK_TRUST_SECONDS comment below for why the plain list-only variant is unsafe here).
 from services.bridge_height_service import get_bridge_clearances_for_route_with_status as _get_bridge_clearances
+from services import here_routing
 import services.weather_exposure_service as weather_exposure
 try:
     from services.auth_service import verify_token as _verify_token, get_user_by_id as _get_user_by_id
@@ -216,6 +217,29 @@ def _route_cache_key(origin: Dict, dest: Dict, stops: List[Dict], options: Dict[
         "options": options,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+async def tall_vehicle_route(request, origin_coords: Dict, dest_coords: Dict, stop_coords: List[Dict]) -> Optional[Dict]:
+    """A HERE route planned around the vehicle's height, or None when HERE could not provide one."""
+    options = {
+        "height_ft": request.vehicle_height_ft,
+        # The height toggle alone, without Trucker Mode, does not make a car a truck.
+        "vehicle_type": request.vehicle_type if request.trucker_mode or request.vehicle_type == "semi" else "rv",
+        "weight_lbs": request.vehicle_weight_lbs,
+        "length_ft": request.vehicle_length_ft, "avoid_highways": bool(request.avoid_highways), "avoid_tolls": bool(request.avoid_tolls),
+        "alternatives": 2 if SMART_REROUTE_ENABLED else 0,
+    }
+    key = _route_cache_key(origin_coords, dest_coords, stop_coords, {"provider": "here", **options})
+    cached = _cache_get(_route_cache, key)
+    if cached:
+        return cached
+    try:
+        result = await here_routing.height_aware_route(origin_coords, dest_coords, stop_coords, **options)
+    except here_routing.HereUnavailable as exc:
+        logger.warning("here_route_unavailable reason=%s", exc)
+        return None
+    _cache_set(_route_cache, key, result)
+    return result
 
 
 async def cached_route(origin_coords: Dict, dest_coords: Dict, stop_coords: List[Dict], routing_options: Dict[str, Any]) -> Optional[Dict]:
@@ -789,6 +813,12 @@ class RouteWeatherResponse(BaseModel):
     vehicle_type: str = "car"
     # Bridge / low-clearance structured alerts (OSM Overpass)
     bridge_clearance_alerts: List[Dict[str, Any]] = []
+    # The Android app waits for these two. Without them it can only ever say "Clearance not confirmed".
+    bridge_alerts_enabled: bool = False   # a clearance check was asked for on this trip
+    bridge_check_succeeded: bool = False  # the check itself finished; an empty list is still not proof of clearance
+    # not_checked | unverified | no_known_restriction | restriction_detected. There is deliberately no "safe".
+    clearance_status: str = "not_checked"
+    routing_provider: str = "mapbox"      # "here" when the route was planned around the vehicle's height
     # Road conditions and navigation
     turn_by_turn: List[TurnByTurnStep] = []
     road_condition_summary: Optional[str] = None
@@ -3212,10 +3242,10 @@ def derive_road_condition(weather: Optional[WeatherData], alerts: List[WeatherAl
         recommendation="Normal driving conditions",
     )
 
-async def get_turn_by_turn_directions(origin_coords: tuple, dest_coords: tuple, waypoints_weather: List[WaypointWeather]) -> List[TurnByTurnStep]:
-    """Get turn-by-turn directions with road conditions from Mapbox."""
+async def get_turn_by_turn_directions(origin_coords: tuple, dest_coords: tuple, waypoints_weather: List[WaypointWeather], route: Optional[Dict[str, Any]] = None) -> List[TurnByTurnStep]:
+    """Get turn-by-turn directions with road conditions, from the given route or else from Mapbox."""
     steps = []
-    if not MAPBOX_ACCESS_TOKEN:
+    if route is None and not MAPBOX_ACCESS_TOKEN:
         logger.warning("Turn-by-turn skipped: MAPBOX_ACCESS_TOKEN missing")
         return steps
     if not origin_coords or not dest_coords:
@@ -3310,24 +3340,26 @@ async def get_turn_by_turn_directions(origin_coords: tuple, dest_coords: tuple, 
                 "overview": "full",
             }
 
-            resp = await client.get(url, params=params)
-            data = resp.json() if resp else {}
-            api_code = data.get("code") or resp.status_code
+            given = route is not None
+            if not given:
+                resp = await client.get(url, params=params)
+                data = resp.json() if resp else {}
+                api_code = data.get("code") or resp.status_code
 
-            if resp.status_code != 200 or api_code != "Ok":
-                logger.warning(
-                    "Turn-by-turn Mapbox error code=%s status=%s message=%s",
-                    api_code,
-                    getattr(resp, "status_code", None),
-                    data.get("message"),
-                )
-                return steps
+                if resp.status_code != 200 or api_code != "Ok":
+                    logger.warning(
+                        "Turn-by-turn Mapbox error code=%s status=%s message=%s",
+                        api_code,
+                        getattr(resp, "status_code", None),
+                        data.get("message"),
+                    )
+                    return steps
 
-            if not data.get('routes'):
-                logger.warning("Turn-by-turn: no routes returned")
-                return steps
+                if not data.get('routes'):
+                    logger.warning("Turn-by-turn: no routes returned")
+                    return steps
 
-            route = data['routes'][0]
+                route = data['routes'][0]
             legs = route.get('legs', [])
             steps_count = sum(len(leg.get('steps', []) or []) for leg in legs)
             route_distance_m = route.get('distance', 0) or 0
@@ -3393,7 +3425,8 @@ async def get_turn_by_turn_directions(origin_coords: tuple, dest_coords: tuple, 
 
             synthetic_steps = []
             synthetic_count = 0
-            low_resolution = route_distance_m > 50000 and steps_count < MIN_STEPS_FOR_NATIVE
+            # A given route's real turns are kept: "Continue" rows would hide the detour round a low bridge.
+            low_resolution = not given and route_distance_m > 50000 and steps_count < MIN_STEPS_FOR_NATIVE
             if low_resolution:
                 synthetic_steps = _build_synthetic_steps(
                     route.get('geometry'),
@@ -4367,8 +4400,13 @@ async def get_route_weather(request: RouteRequest):
         except Exception:
             continue
     
-    # Get route from Mapbox (cached)
-    route_data = await cached_route(origin_coords, dest_coords, stop_coords if stop_coords else None, routing_options or None)
+    # Trucks and RVs get a route planned around their height. Everyone else, and any HERE failure, uses Mapbox.
+    bridge_alerts_enabled = bool(request.bridge_height_alerts_enabled) or bool(request.trucker_mode)
+    wants_here = (bool(request.trucker_mode) or (bridge_alerts_enabled and bool(request.vehicle_height_ft))) and here_routing.enabled()
+    route_data = await tall_vehicle_route(request, origin_coords, dest_coords, stop_coords) if wants_here else None
+    here_route = route_data
+    if not route_data:
+        route_data = await cached_route(origin_coords, dest_coords, stop_coords if stop_coords else None, routing_options or None)
     mark("route_fetch")
     if not route_data:
         detail = f"No drivable route found between {request.origin} and {request.destination}."
@@ -4626,7 +4664,8 @@ async def get_route_weather(request: RouteRequest):
     safety_score = calculate_safety_score(list(waypoints_weather), vehicle_type)
 
     # NEW: Get turn-by-turn directions with road conditions (used for hazard enrichment)
-    turn_by_turn = await get_turn_by_turn_directions(origin_coords, dest_coords, list(waypoints_weather))
+    # The written directions must follow the same route as the map, so a HERE route brings its own.
+    turn_by_turn = await get_turn_by_turn_directions(origin_coords, dest_coords, list(waypoints_weather), **({"route": here_route} if here_route else {}))
     turn_by_turn = turn_by_turn or []
 
     total_distance = compute_total_distance_miles(route_data, turn_by_turn, list(waypoints_weather))
@@ -4667,13 +4706,16 @@ async def get_route_weather(request: RouteRequest):
     if request.trucker_mode or request.vehicle_height_ft:
         trucker_warnings = generate_trucker_warnings(list(waypoints_weather), request.vehicle_height_ft)
 
-    # NEW: Structured bridge / low-clearance alerts via OSM Overpass.
-    # Default is off; only compute when explicitly enabled by client settings.
-    # Wrapped in try/except so Overpass failures never crash the route endpoint.
+    # Bridge clearance. A HERE route was already planned around the height, and names any limit it could not avoid.
+    # Otherwise OpenStreetMap is asked. Default is off; only checked when the client asks for it.
     bridge_clearance_alerts: List[Dict[str, Any]] = []
     bridge_check_succeeded = False
-    bridge_alerts_enabled = bool(request.bridge_height_alerts_enabled) or bool(request.trucker_mode)
-    if route_geometry and bridge_alerts_enabled:
+    if here_route:
+        bridge_clearance_alerts, bridge_check_succeeded = list(here_route["restrictions"]), True
+        trucker_warnings.insert(0, "Google Maps and Apple Maps do not plan around vehicle height and may choose a different road. Follow RouteCast's directions and posted clearance signs.")
+        for limit in here_route["other_restrictions"]:
+            trucker_warnings.insert(0, f"This route breaks a road restriction for your vehicle: {limit}. Do not follow it without checking.")
+    elif route_geometry and bridge_alerts_enabled:
         vehicle_ht = (request.vehicle_height_ft or 13.5)
         try:
             # get_bridge_clearances_for_route_with_status reports real success/failure — a
@@ -4682,6 +4724,10 @@ async def get_route_weather(request: RouteRequest):
             bridge_clearance_alerts, bridge_check_succeeded = await _get_bridge_clearances(route_geometry, vehicle_ht)
         except Exception as _bridge_err:
             logger.exception("[bridge_height] lookup failed: %s", _bridge_err)
+        if wants_here:
+            # This is an ordinary car route. OpenStreetMap finding nothing on it does not verify it for a tall vehicle.
+            bridge_check_succeeded = False
+            trucker_warnings.insert(0, "Bridge clearance not verified. Truck and RV routing is unavailable, so this route was not planned around your vehicle's height.")
 
     # NEW: Analyze road conditions. The severity-only reroute signal returned here
     # (now underscore-prefixed) cannot confirm a safer alternative actually exists, so it
@@ -4699,6 +4745,10 @@ async def get_route_weather(request: RouteRequest):
     # too-low bridge), not a weather-risk comparison, so it does not need verification
     # from Smart Weather Rerouting below.
     bridge_conflicts = [a for a in bridge_clearance_alerts if a.get("margin_ft", 1.0) < 0]
+    clearance_status = (
+        "not_checked" if not bridge_alerts_enabled else "restriction_detected" if any(a.get("warning_level") == "danger" for a in bridge_clearance_alerts)
+        else "no_known_restriction" if bridge_check_succeeded and not (here_route or {}).get("other_restrictions") else "unverified"
+    )
     if bridge_conflicts:
         reroute_recommended = True
         reroute_reason = f"Bridge clearance conflict at {bridge_conflicts[0]['bridge_name']}"
@@ -4735,6 +4785,9 @@ async def get_route_weather(request: RouteRequest):
             # Only the primary route (index 0) can reuse an already-confirmed-successful bridge
             # check; every alternate always gets its own fresh, independent Overpass lookup below.
             known_bridge_by_index = {0: bridge_clearance_alerts} if bridge_check_succeeded else {}
+            if here_route:
+                # HERE alternates are offered only when they break no known limit for this vehicle.
+                known_bridge_by_index.update({alt.index: [] for alt in route_alternatives})
             eval_results = await asyncio.gather(
                 *[
                     evaluate_route_weather_risk(
@@ -4843,6 +4896,10 @@ async def get_route_weather(request: RouteRequest):
         vehicle_type=vehicle_type,
         # Road conditions and navigation
         bridge_clearance_alerts=bridge_clearance_alerts,
+        bridge_alerts_enabled=bridge_alerts_enabled,
+        bridge_check_succeeded=bridge_check_succeeded,
+        clearance_status=clearance_status,
+        routing_provider="here" if here_route else "mapbox",
         turn_by_turn=turn_by_turn,
         road_condition_summary=road_condition_summary,
         worst_road_condition=worst_road_condition,
