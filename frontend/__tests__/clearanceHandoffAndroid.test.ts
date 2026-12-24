@@ -53,29 +53,36 @@ describe('route results clearance banner (Android)', () => {
   });
 
   test.each([
-    ['current production backend (fields missing)', [], undefined, undefined, /did not complete/],
-    ['check failed', [], true, false, /did not complete/],
-    ['check ran, nothing returned', [], true, true, /map records can be incomplete/],
+    ['current production backend (fields missing)', [], undefined, undefined, /Bridges were not checked/],
+    ['check failed', [], true, false, /Bridges were not checked/],
+    ['check ran, nothing returned', [], true, true, /Bridges were not checked/],
     ['check ran, only higher clearances nearby', [{ margin_ft: 3 }], true, true, /listed in the Bridges tab/],
-  ])('%s: amber Clearance Not Verified, never clear', (_l, alerts, enabled, ok, reason) => {
+  ])('%s: amber Clearance not checked, never clear', (_l, alerts, enabled, ok, reason) => {
     const b = routeClearanceBanner(truck, alerts as any, enabled as any, ok as any)!;
-    expect(b).toMatchObject({ tone: 'warning', title: 'Clearance Not Verified' });
+    expect(b).toMatchObject({ tone: 'warning', title: 'Clearance not checked' });
     expect(b.detail).toMatch(reason as RegExp);
-    expect(b.detail).toMatch(/Watch for posted clearances/);
+    expect(b.detail).toMatch(/Watch for posted clearance signs/);
     expect(`${b.title} ${b.detail}`).not.toMatch(/all clear|\bclear route\b|\bsafe\b|verified safe/i);
   });
 
-  test('a clearance below the vehicle is red and says not to follow the route', () => {
+  test('a clearance below the vehicle is red, names the height, and says not to drive it', () => {
+    const b = routeClearanceBanner(truck, [{ margin_ft: -1.2, clearance_ft: 12 + 4 / 12 }], true, true)!;
+    expect(b).toMatchObject({ tone: 'danger', title: 'Low bridge ahead' });
+    expect(b.detail).toMatch(/12 ft 4 in — too low for your 13 ft 6 in vehicle/);
+    expect(b.detail).toMatch(/Do not drive this route/);
+  });
+
+  test('a red warning still works when the clearance height is missing', () => {
     const b = routeClearanceBanner(truck, [{ margin_ft: -1.2 }], true, true)!;
-    expect(b).toMatchObject({ tone: 'danger', title: 'Low bridge on or near this route' });
-    expect(b.detail).toMatch(/lower than your 13 ft 6 in vehicle/);
-    expect(b.detail).toMatch(/Do not follow this route until you confirm/);
+    expect(b).toMatchObject({ tone: 'danger', title: 'Low bridge ahead' });
+    expect(b.detail).toMatch(/too low for your 13 ft 6 in vehicle/);
+    expect(b.detail).toMatch(/Do not drive this route/);
   });
 
   test('Trucker Mode without a height says no check was possible', () => {
     const b = routeClearanceBanner({ height_ft: null, trucker_mode: true, vehicle_type: 'semi' }, [], undefined, undefined)!;
-    expect(b.title).toBe('Clearance Not Verified');
-    expect(b.detail).toMatch(/No vehicle height was sent/);
+    expect(b.title).toBe('Clearance not checked');
+    expect(b.detail).toMatch(/No vehicle height was entered/);
   });
 });
 
@@ -163,30 +170,33 @@ describe('Navigate for tall vehicles (Android)', () => {
   });
 
   test('a tall vehicle opens the RouteCast directions, whichever map planned the route', () => {
-    expect(tallNavigation({ client_vehicle: truck })).toMatchObject({ target: 'directions', button: 'View Directions', cardTitle: 'Clearance Not Verified', planned: false, blocked: false });
+    expect(tallNavigation({ client_vehicle: truck })).toMatchObject({ target: 'directions', button: 'View Directions', cardTitle: 'Clearance not checked', planned: false, blocked: false });
     expect(tallNavigation({ client_vehicle: truck, routing_provider: 'here', clearance_status: 'no_known_restriction' }))
       .toMatchObject({ target: 'directions', cardTitle: 'Route for Your Vehicle', planned: true, blocked: false });
   });
 
   test('a low bridge opens the details instead, from either source', () => {
-    expect(tallNavigation({ client_vehicle: truck, bridge_clearance_alerts: low })).toMatchObject({ target: 'bridges', blocked: true, cardTitle: 'Low Bridge On or Near Route' });
+    expect(tallNavigation({ client_vehicle: truck, bridge_clearance_alerts: low })).toMatchObject({ target: 'bridges', blocked: true, cardTitle: 'Low bridge ahead' });
     expect(tallNavigation({ client_vehicle: truck, bridge_clearance_alerts: low, routing_provider: 'here', clearance_status: 'restriction_detected' }))
-      .toMatchObject({ target: 'bridges', blocked: true, cardTitle: 'Do Not Take This Route' });
+      .toMatchObject({ target: 'bridges', blocked: true, cardTitle: 'Low bridge ahead' });
     expect(tallNavigation({ client_vehicle: truck, clearance_status: 'restriction_detected' })!.blocked).toBe(true);
   });
 
-  test('another broken restriction, or a missing result, is not presented as a planned route', () => {
+  test('a HERE route it could not confirm is amber, not a red low-bridge alarm', () => {
+    // 'unverified' means HERE gave a route but could not confirm it: honest amber, never a false red.
     for (const clearance_status of ['unverified', undefined]) {
-      expect(tallNavigation({ client_vehicle: truck, routing_provider: 'here', clearance_status })!.blocked).toBe(true);
-      expect(routeClearanceBanner(truck, [], true, true, { routing_provider: 'here', clearance_status })!.tone).toBe('danger');
+      const nav = tallNavigation({ client_vehicle: truck, routing_provider: 'here', clearance_status })!;
+      expect(nav.blocked).toBe(false);
+      expect(nav.cardTitle).toBe('Clearance not checked');
+      expect(routeClearanceBanner(truck, [], true, true, { routing_provider: 'here', clearance_status })!.tone).toBe('warning');
     }
   });
 
   test('Trucker Mode without a height is never called planned for the vehicle', () => {
     const noHeight = { height_ft: null, trucker_mode: true, vehicle_type: 'semi' };
     const route = { client_vehicle: noHeight, routing_provider: 'here', clearance_status: 'no_known_restriction' };
-    expect(tallNavigation(route)).toMatchObject({ planned: false, cardTitle: 'Clearance Not Verified' });
-    expect(routeClearanceBanner(noHeight, [], true, true, route)).toMatchObject({ tone: 'warning', title: 'Clearance Not Verified' });
+    expect(tallNavigation(route)).toMatchObject({ planned: false, cardTitle: 'Clearance not checked' });
+    expect(routeClearanceBanner(noHeight, [], true, true, route)).toMatchObject({ tone: 'warning', title: 'Clearance not checked' });
   });
 
   test('a saved route without vehicle details still counts when the server checked it', () => {

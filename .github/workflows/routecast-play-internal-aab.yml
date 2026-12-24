@@ -1,4 +1,4 @@
-name: RouteCast Android 1.0.182 Play Internal AAB
+name: RouteCast Android 1.0.183 Play Internal AAB
 
 on:
   workflow_dispatch:
@@ -31,8 +31,8 @@ jobs:
           node - <<'NODE'
           const app = require('./app.json').expo;
           const eas = require('./eas.json');
-          if (app.android.package !== 'com.routecast.app' || app.version !== '1.0.182' || app.android.versionCode !== 254) {
-            throw new Error('Release identity differs from reviewed Android 1.0.182 / versionCode 254');
+          if (app.android.package !== 'com.routecast.app' || app.version !== '1.0.183' || app.android.versionCode !== 255) {
+            throw new Error('Release identity differs from reviewed Android 1.0.183 / versionCode 255');
           }
           if (eas.build.production.developmentClient || eas.build.production.distribution === 'internal') {
             throw new Error('Production build must be Play Store distributable');

@@ -39,6 +39,15 @@ export function formatHeight(ft: number) {
 
 const usable = (h: unknown): h is number => typeof h === 'number' && Number.isFinite(h) && h > 0;
 
+// The lowest clearance among the returned bridges, as a readable height, so a warning can name
+// the actual number ("12 ft 4 in") instead of a vague "too low". Null when no clearance is given.
+function lowestClearanceText(alerts: { clearance_ft?: unknown }[] | undefined): string | null {
+  const vals = (alerts || [])
+    .map(a => a?.clearance_ft)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+  return vals.length ? formatHeight(Math.min(...vals)) : null;
+}
+
 /** A trip that needs clearance: it has a vehicle height, or Trucker Mode is on. */
 export function isTallTrip(vehicle: TripVehicle | undefined) {
   return usable(vehicle?.height_ft) || !!vehicle?.trucker_mode;
@@ -58,26 +67,28 @@ export type TallNavigation = { target: 'bridges' | 'directions'; button: string;
  * own road. A route with a known low bridge or restriction opens the details, never the directions,
  * and is never called recommended. Null for ordinary trips, which are unchanged. */
 export function tallNavigation(route: { client_vehicle?: TripVehicle; bridge_alerts_enabled?: boolean;
-  bridge_clearance_alerts?: { margin_ft?: unknown; vehicle_height_ft?: unknown }[]; routing_provider?: string; clearance_status?: string } | null | undefined): TallNavigation | null {
+  bridge_clearance_alerts?: { margin_ft?: unknown; vehicle_height_ft?: unknown; clearance_ft?: unknown }[]; routing_provider?: string; clearance_status?: string } | null | undefined): TallNavigation | null {
   const vehicle = tripVehicle(route);
   if (!isTallTrip(vehicle)) return null;
   const mine = usable(vehicle?.height_ft) ? 'your ' + formatHeight(vehicle!.height_ft as number) + ' vehicle' : 'your vehicle';
   // Without a height, even a truck route was not planned around one.
   const planned = route?.routing_provider === 'here' && usable(vehicle?.height_ft);
+  const low = lowestClearanceText(route?.bridge_clearance_alerts);
+  // RED — a low bridge we could not avoid. Name the height when we have it; never soften it.
   if (hasClearanceConflict(route?.bridge_clearance_alerts) || route?.clearance_status === 'restriction_detected') {
-    // HERE restrictions lie on the route itself; the other check also returns bridges nearby.
-    return { target: 'bridges', button: 'Low Bridge: See Details', cardTitle: planned ? 'Do Not Take This Route' : 'Low Bridge On or Near Route', blocked: true, planned,
-      note: 'A clearance on or near this route is lower than ' + mine + '. Change your start, destination or stops and search again.' };
+    return { target: 'bridges', button: 'Low Bridge: See Details', cardTitle: 'Low bridge ahead', blocked: true, planned,
+      note: low
+        ? 'A bridge on your route is ' + low + ' — too low for ' + mine + '. Do not drive this route. Change your start, destination or stops and search again.'
+        : 'A bridge on your route is too low for ' + mine + '. Do not drive this route. Change your start, destination or stops and search again.' };
   }
-  if (route?.routing_provider === 'here' && route.clearance_status !== 'no_known_restriction') {
-    return { target: 'directions', button: 'View Directions', cardTitle: 'Check This Route First', blocked: true, planned,
-      note: 'This route breaks a road restriction for ' + mine + '. Check it before you drive.' };
+  // BLUE — HERE planned the route and found no low bridge on it.
+  if (planned && route?.clearance_status === 'no_known_restriction') {
+    return { target: 'directions', button: 'View Directions', cardTitle: 'Route for Your Vehicle', blocked: false, planned,
+      note: 'No low bridges on this route for ' + mine + '. Obey posted clearance signs.' };
   }
-  return planned
-    ? { target: 'directions', button: 'View Directions', cardTitle: 'Route for Your Vehicle', blocked: false, planned,
-        note: 'Planned for ' + mine + '. Map records can miss a bridge, so obey posted clearances.' }
-    : { target: 'directions', button: 'View Directions', cardTitle: 'Clearance Not Verified', blocked: false, planned,
-        note: 'This route was not planned for ' + mine + '. Watch for low bridges.' };
+  // AMBER — no height, or HERE could not confirm. Honest, not alarming: we just didn't check.
+  return { target: 'directions', button: 'View Directions', cardTitle: 'Clearance not checked', blocked: false, planned,
+    note: 'This route was not checked for low bridges. Watch for posted clearance signs.' };
 }
 
 /** True when any returned clearance is below the vehicle height. */
@@ -123,25 +134,26 @@ export function routeClearanceBanner(
   const hasHeight = typeof h === 'number' && Number.isFinite(h) && h > 0;
   if (!hasHeight && !vehicle?.trucker_mode) return null;
   const height = hasHeight ? 'your ' + formatHeight(h as number) + ' vehicle' : 'your vehicle';
+  const low = lowestClearanceText(alerts as { clearance_ft?: unknown }[] | undefined);
+  // RED — a low bridge we could not avoid.
   if (hasClearanceConflict(alerts) || route?.clearance_status === 'restriction_detected') {
-    return { tone: 'danger', title: 'Low bridge on or near this route',
-      detail: 'A clearance lower than ' + height + ' is on or near the route RouteCast checked. Do not follow this route until you confirm it avoids that structure. Details are in the Bridges tab.' };
+    return { tone: 'danger', title: 'Low bridge ahead',
+      detail: low
+        ? 'A bridge on your route is ' + low + ' — too low for ' + height + '. Do not drive this route. Details are in the Bridges tab.'
+        : 'A bridge on your route is too low for ' + height + '. Do not drive this route. Details are in the Bridges tab.' };
   }
+  // BLUE — HERE planned the route and found no low bridge on it.
   if (route?.routing_provider === 'here' && hasHeight && route.clearance_status === 'no_known_restriction') {
-    return { tone: 'info', title: 'No Known Height Limits', detail: 'This route was planned for ' + height + '. Map records can miss a bridge, so watch for posted clearances.' };
+    return { tone: 'info', title: 'No low bridges on your route',
+      detail: 'Planned for ' + height + '. Map records can miss a bridge, so obey posted clearance signs.' };
   }
-  if (route?.routing_provider === 'here' && route.clearance_status !== 'no_known_restriction') {
-    return { tone: 'danger', title: 'Road Restriction on This Route', detail: 'This route breaks a road restriction for ' + height + '. Check it before you drive.' };
-  }
-  const list = alerts || [];
+  // AMBER — no height, or the bridges were not checked. Honest, not alarming.
   const reason = !hasHeight
-    ? 'No vehicle height was sent, so no clearance check was possible.'
-    : checkEnabled !== true || checkSucceeded !== true
-      ? 'The bridge check did not complete for this trip.'
-      : list.length
-        ? 'Clearances found near this route are listed in the Bridges tab. This route was not planned for ' + height + '.'
-        : 'No low-clearance records were found, but map records can be incomplete and this route was not planned for ' + height + '.';
-  return { tone: 'warning', title: 'Clearance Not Verified', detail: reason + ' Watch for posted clearances.' };
+    ? 'No vehicle height was entered, so bridges were not checked.'
+    : (alerts || []).length
+      ? 'Possible low clearances near this route are listed in the Bridges tab.'
+      : 'Bridges were not checked for this route.';
+  return { tone: 'warning', title: 'Clearance not checked', detail: reason + ' Watch for posted clearance signs.' };
 }
 
 // ─── Android: bridge list presentation ───────────────────────────────────────

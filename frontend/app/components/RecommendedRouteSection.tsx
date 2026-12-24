@@ -61,18 +61,23 @@ export default function RecommendedRouteSection({
 
       {risk && (
         <Text style={[styles.riskLine, { color: getRiskLabelColor(risk) }]}>
-          {getRiskLabelText(risk)}
+          {/* On a height/clearance card, make clear this rating is about weather, not bridges. */}
+          {tall ? getRiskLabelText(risk).replace(/^Risk:/, 'Weather risk:') : getRiskLabelText(risk)}
           {exposureMiles > 0 ? ` · ${exposureMiles.toFixed(1)} mi in warning zones` : ''}
         </Text>
       )}
 
       {reason ? <Text style={styles.reasonText}>{reason}</Text> : null}
 
-      {weatherReroute && (
+      {tall ? (
+        <Text style={styles.disclaimerText}>
+          The risk rating above is weather only — it does not measure bridge clearance.
+        </Text>
+      ) : weatherReroute ? (
         <Text style={styles.disclaimerText}>
           This reflects calculated weather exposure, not a guarantee of road safety.
         </Text>
-      )}
+      ) : null}
 
       <TouchableOpacity
         style={styles.advancedLink}
