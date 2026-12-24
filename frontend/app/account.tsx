@@ -16,7 +16,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
+import Constants from 'expo-constants';
 import axios from 'axios';
+
+// Read the real app version at runtime so this label can never drift from the
+// actual build. nativeAppVersion/nativeBuildVersion come from the installed
+// binary; expoConfig is the fallback for Expo Go / web.
+const APP_VERSION = Constants.nativeAppVersion ?? Constants.expoConfig?.version ?? '';
+const BUILD_NUMBER =
+  Constants.nativeBuildVersion ??
+  (Constants.expoConfig?.android?.versionCode != null
+    ? String(Constants.expoConfig.android.versionCode)
+    : '');
+const VERSION_LABEL =
+  APP_VERSION || BUILD_NUMBER
+    ? `v${APP_VERSION}${BUILD_NUMBER ? ` (build ${BUILD_NUMBER})` : ''}`
+    : '';
 
 const API_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -636,7 +651,7 @@ export default function AccountScreen() {
               </>
             )}
           </TouchableOpacity>
-          <Text style={styles.buildLabel}>v1.0.166 (build 9)</Text>
+          {VERSION_LABEL ? <Text style={styles.buildLabel}>{VERSION_LABEL}</Text> : null}
         </ScrollView>
       </SafeAreaView>
     </View>
