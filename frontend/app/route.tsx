@@ -681,11 +681,13 @@ export default function RouteScreen() {
   // different specific road even while honoring the avoid preference, which is why the
   // disclaimer below is shown unconditionally for every non-primary selection, regardless of
   // generation method.
-  // Android: every handoff to Google Maps for a trip with a vehicle height first shows a
-  // clearance warning the driver must acknowledge. Trips without a height open as before.
+  // Every handoff to the phone's maps app (Google Maps on Android, Apple Maps on iOS) for a trip
+  // with a vehicle height first shows a clearance warning the driver must acknowledge, because
+  // those apps ignore vehicle height. Trips without a height open as before.
   const withClearanceWarning = (go: () => void) => {
-    if (Platform.OS !== 'android' || !routeData) return go();
-    const warning = navigationClearanceWarning(tripVehicle(routeData), routeData.bridge_clearance_alerts, tall?.planned);
+    if (!routeData) return go();
+    const mapsApp = Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps';
+    const warning = navigationClearanceWarning(tripVehicle(routeData), routeData.bridge_clearance_alerts, tall?.planned, mapsApp);
     if (!warning) return go();
     Alert.alert(warning.title, warning.message, [
       { text: 'Cancel', style: 'cancel' },
@@ -1202,13 +1204,13 @@ export default function RouteScreen() {
             ) : bridgeDisplayState === 'could_not_verify' ? (
               <View style={styles.noBridgeAlerts}>
                 <Ionicons name="alert-circle" size={64} color="#f59e0b" />
-                <Text style={[styles.noBridgeTitle, Platform.OS === 'android' && { color: '#f59e0b' }]}>Clearance Could Not Be Verified</Text>
+                <Text style={[styles.noBridgeTitle, { color: '#f59e0b' }]}>Clearance Could Not Be Verified</Text>
                 <Text style={styles.noBridgeText}>
                   Bridge clearance data was unavailable for this route. This is NOT a confirmation
                   that the route is clear — watch for low-clearance warning signs and verify manually.
                 </Text>
               </View>
-            ) : Platform.OS === 'android' ? (
+            ) : (
               <View style={styles.noBridgeAlerts}>
                 <Ionicons name="information-circle" size={64} color="#f59e0b" />
                 <Text style={[styles.noBridgeTitle, { color: '#f59e0b' }]}>
@@ -1217,17 +1219,7 @@ export default function RouteScreen() {
                 <Text style={styles.noBridgeText}>
                   {bridgeDisplayState === 'confirmed_clear'
                     ? 'Map coverage can be incomplete. Verify posted clearances before travel.'
-                    : 'Check Trucker Mode and your measured vehicle height. No verified clearance result is available.'}
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.noBridgeAlerts}>
-                <Ionicons name="checkmark-circle" size={64} color="#22c55e" />
-                <Text style={styles.noBridgeTitle}>All Clear!</Text>
-                <Text style={styles.noBridgeText}>
-                  {bridgeDisplayState === 'legacy_warnings'
-                    ? "No low bridges detected for your vehicle height."
-                    : "Enable Trucker Mode and enter your vehicle height on the home screen to see bridge clearance alerts."}
+                    : 'Enable Trucker Mode and enter your vehicle height on the home screen. No verified clearance result is available for this route.'}
                 </Text>
               </View>
             )}

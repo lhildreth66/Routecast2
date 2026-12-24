@@ -18,11 +18,11 @@ export function getBridgeClearanceDisplayState(
 }
 
 /** Preserve the pre-repair empty panel on other platforms. */
-export function bridgePanel(os: string, hasAlerts: boolean, enabled: boolean | undefined,
-  succeeded: boolean | undefined, warnings: number) {
-  if (os === 'android') return getBridgeClearanceDisplayState(hasAlerts, enabled, succeeded);
-  if (hasAlerts) return 'has_alerts';
-  return warnings ? 'legacy_warnings' : 'legacy_empty';
+export function bridgePanel(_os: string, hasAlerts: boolean, enabled: boolean | undefined,
+  succeeded: boolean | undefined, _warnings: number) {
+  // Both platforms now use the same honest clearance states, so iOS no longer shows a green
+  // "All Clear" for a route that was never actually checked for low bridges.
+  return getBridgeClearanceDisplayState(hasAlerts, enabled, succeeded);
 }
 
 // ─── Android: Google Maps handoff warning ─────────────────────────────────────
@@ -100,6 +100,7 @@ export function navigationClearanceWarning(
   vehicle: TripVehicle | undefined,
   alerts: { margin_ft?: unknown }[] | undefined,
   planned = false,
+  mapsApp = 'Google Maps',
 ): { title: string; message: string; confirm: string } | null {
   if (!isTallTrip(vehicle)) return null;
   const h = vehicle?.height_ft;
@@ -107,16 +108,16 @@ export function navigationClearanceWarning(
   const height = usable(h) ? formatHeight(h) + ' vehicle' : 'vehicle';
   const conflict = hasClearanceConflict(alerts);
   return {
-    title: conflict ? 'Low bridge on or near this route' : planned ? 'Google Maps ignores your height' : 'Clearance not verified',
+    title: conflict ? 'Low bridge on or near this route' : planned ? mapsApp + ' ignores your height' : 'Clearance not verified',
     message: (conflict
       ? 'RouteCast found a clearance lower than your ' + height + ' on or near the route it checked.\n\n'
       : planned
-        ? 'RouteCast planned this route for your ' + height + '. Google Maps will not follow it.\n\n'
+        ? 'RouteCast planned this route for your ' + height + '. ' + mapsApp + ' will not follow it.\n\n'
         : 'Bridge and overpass clearance for this trip is not verified for your ' + height + '.\n\n') +
-      'Google Maps calculates its own route. It does not receive your vehicle height, and RouteCast has not ' +
-      'checked the route Google Maps chooses. It may differ from the route shown here.\n\n' +
+      mapsApp + ' calculates its own route. It does not receive your vehicle height, and RouteCast has not ' +
+      'checked the route ' + mapsApp + ' chooses. It may differ from the route shown here.\n\n' +
       'Follow posted clearance signs and use routing made for your vehicle.',
-    confirm: 'I understand, open Google Maps',
+    confirm: 'I understand, open ' + mapsApp,
   };
 }
 

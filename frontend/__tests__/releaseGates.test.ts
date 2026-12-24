@@ -8,9 +8,11 @@ test('Android distinguishes a skipped bridge check from confirmed clearance',()=
   expect(bridgePanel('android',false,true,false,1)).toBe('could_not_verify');
   expect(bridgePanel('android',false,true,true,0)).toBe('confirmed_clear');
 });
-test.each(['ios','web'])('%s keeps previous warnings-based empty-panel copy and restriction fallback',os=>{
-  expect(bridgePanel(os,false,true,false,1)).toBe('legacy_warnings');
-  expect(bridgePanel(os,false,true,true,0)).toBe('legacy_empty');
+test.each(['ios','web'])('%s now uses the same honest clearance states as Android — no false clear',os=>{
+  // iOS/web used to collapse these into green "All Clear" legacy states; they must not anymore.
+  expect(bridgePanel(os,false,true,false,1)).toBe('could_not_verify');
+  expect(bridgePanel(os,false,true,true,0)).toBe('confirmed_clear');
+  expect(bridgePanel(os,false,false,false,0)).toBe('not_checked');
   expect(bridgePanel(os,true,false,false,0)).toBe('has_alerts');
   expect(restrictionMessage(os,[], 'Provider offline')).toMatch(/^No truck restrictions found/);
   expect(restrictionMessage(os,undefined,'Provider offline')).toBe('');

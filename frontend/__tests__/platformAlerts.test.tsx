@@ -26,9 +26,11 @@ afterEach(()=>{
   Object.assign(Platform,{OS:original});
   jest.clearAllMocks();
 });
-test('iOS keeps its original two empty sections and inset',async()=>{
+test('iOS bridge panel no longer shows a false green clear',async()=>{
   const text=await mount('ios',<Weather/>,{});
-  expect(text.match(/All Clear!/g)).toHaveLength(2);
+  // Weather hazards can still read "All Clear"; the bridge panel must not when nothing was checked.
+  expect(text.match(/All Clear!/g)).toHaveLength(1);
+  expect(text).toContain('Clearance not verified');
   expect(text).toContain('"paddingTop":52');
 });
 test('Android missing bridge and weather checks never display green clearance',async()=>{
