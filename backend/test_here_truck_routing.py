@@ -12,7 +12,7 @@ spec.loader.exec_module(mod)
 
 def handler(request):
     assert request.url.params["transportMode"] == "truck"
-    assert request.url.params["vehicle[height]"] == "411"
+    assert request.url.params["vehicle[height]"] == "412"
     assert request.url.params["apikey"] == "fake-test-key"
     return httpx.Response(200, json={"routes":[{"sections":[{"summary":{"length":1250,"duration":120},"polyline":"abc","notices":[]}]}]})
 
@@ -20,7 +20,7 @@ async def main():
     transport = httpx.MockTransport(handler)
     result = await mod.calculate_truck_route((35.998,-78.91),(35.999,-78.91),13.5,api_key="fake-test-key",transport=transport)
     assert result["routes"][0]["distance_m"] == 1250
-    assert result["height_cm"] == 411
+    assert result["height_cm"] == 412
     assert "fake-test-key" not in repr(result)
     try:
         await mod.calculate_truck_route((0,0),(1,1),25,api_key="fake-test-key",transport=transport)

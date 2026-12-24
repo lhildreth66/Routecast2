@@ -1,4 +1,5 @@
 """Opt-in HERE Routing v8 truck route probe. Not wired to production route selection."""
+import math
 import os
 import httpx
 
@@ -14,7 +15,8 @@ async def calculate_truck_route(origin, destination, vehicle_height_ft=13.5, *, 
         raise HereRoutingError("HERE_API_KEY is not configured")
     if not (5 <= vehicle_height_ft <= 20):
         raise ValueError("Vehicle height must be between 5 and 20 feet")
-    height_cm = round(vehicle_height_ft * 30.48)
+    # Rounded up, so a vehicle is never sent as shorter than it is (13 ft 6 in is 411.48 cm).
+    height_cm = math.ceil(round(vehicle_height_ft * 30.48, 4))
     params = {
         "apikey": key,
         "transportMode": "truck",
